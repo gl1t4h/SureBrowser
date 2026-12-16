@@ -1,0 +1,81 @@
+<UserControl x:Class="SureBrowser.Views.PerformanceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}"
+             Background="{DynamicResource PageBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="960" Margin="40,36,40,52">
+            <TextBlock Text="PERFORMANCE" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="Low memory by design" Style="{StaticResource PageTitle}" Margin="0,8,0,0" />
+            <TextBlock Style="{StaticResource PageSubtitle}" Margin="0,10,0,0" MaxWidth="760" HorizontalAlignment="Left"
+                       Text="Sure Browser keeps its own shell native and makes the page engine do less work: tabs load on demand, hidden tabs pause, and sleeping tabs release their page memory." />
+
+            <Grid Margin="0,24,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="20,18">
+                    <StackPanel>
+                        <TextBlock Text="APP MEMORY · WORKING SET" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentTextBrush}" />
+                        <TextBlock x:Name="WorkingSetText" Text="—" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,8,0,0" />
+                        <TextBlock x:Name="WorkingSetSub" Style="{StaticResource HelperText}" Margin="0,6,0,0"
+                                   Text="Memory used by the Sure Browser process, including shared page-engine memory. Refreshes every 2 seconds." />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="20,18">
+                    <StackPanel>
+                        <TextBlock Text="PRIVATE MEMORY" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentTextBrush}" />
+                        <TextBlock x:Name="PrivateText" Text="—" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,8,0,0" />
+                        <TextBlock Style="{StaticResource HelperText}" Margin="0,6,0,0"
+                                   Text="Memory that belongs only to this app and cannot be shared with other programs. Lower is better." />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="4" Style="{StaticResource Card}" Padding="20,18">
+                    <StackPanel>
+                        <TextBlock Text="TABS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentTextBrush}" />
+                        <TextBlock x:Name="TabsBigText" Text="—" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,8,0,0" />
+                        <TextBlock x:Name="TabsSubText" Style="{StaticResource HelperText}" Margin="0,6,0,0" Text="" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="MEMORY SAVER" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="When should inactive tabs sleep?" Style="{StaticResource FieldLabel}" FontSize="17" Margin="0,8,0,0" />
+                            <TextBlock x:Name="MemorySummaryText" Style="{StaticResource HelperText}" Margin="0,5,0,0" Text="" />
+                        </StackPanel>
+                        <ComboBox x:Name="MemoryCombo" Grid.Column="1" Style="{StaticResource ModernComboBox}" Width="170" VerticalAlignment="Top" SelectionChanged="MemoryCombo_SelectionChanged">
+                            <ComboBoxItem Content="Off" />
+                            <ComboBoxItem Content="Balanced (30 min)" />
+                            <ComboBoxItem Content="Maximum (5 min)" />
+                        </ComboBox>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <Button Style="{StaticResource SecondaryButton}" Content="Sleep inactive tabs now" Click="SleepNow_Click" />
+                        <Button Style="{StaticResource LinkButton}" Content="Memory Saver settings" Margin="10,0,0,0" Click="OpenSettings_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <TextBlock Text="HOW SURE BROWSER SAVES MEMORY" Style="{StaticResource SectionLabel}" />
+                    <TextBlock x:Name="SavingsText" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="24" Margin="0,12,0,0"
+                               Text="&#x2022;  Native Windows shell: tabs, menus, and built-in pages are drawn by the app itself, not by a second copy of a browser engine. There is no Electron layer.&#x0a;&#x2022;  Lazy tabs: a new tab stays empty until you type an address or select a link.&#x0a;&#x2022;  Hidden tabs pause: when you switch away, the page is suspended with the page engine's low-memory pause.&#x0a;&#x2022;  Sleeping tabs: inactive tabs are closed and reload only when you select them.&#x0a;&#x2022;  One shared engine: all tabs share a single private profile and environment, with a limit of 4 renderer processes and a 384 MB JavaScript heap cap per page.&#x0a;&#x2022;  Small caches: disk cache is capped at 64 MB and media cache at 16 MB, and the private profile is deleted when you close the app.&#x0a;&#x2022;  No extra background services: nothing runs after you close the browser." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

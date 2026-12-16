@@ -1,0 +1,266 @@
+<UserControl x:Class="SureBrowser.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}"
+             Background="{DynamicResource PageBrush}">
+    <UserControl.Resources>
+        <Style x:Key="SlimProgress" TargetType="ProgressBar">
+            <Setter Property="Height" Value="7" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="3.5">
+                            <Grid x:Name="PART_Track">
+                                <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="3.5" HorizontalAlignment="Left" />
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SettingTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+        </Style>
+        <Style x:Key="SettingRow" TargetType="Grid">
+            <Setter Property="Margin" Value="0,14,0,14" />
+        </Style>
+        <Style x:Key="SeparatorLine" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="RootScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="960" Margin="40,36,40,56">
+            <TextBlock Text="SETTINGS" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="Make Sure Browser yours" Style="{StaticResource PageTitle}" Margin="0,8,0,0" />
+            <TextBlock Style="{StaticResource PageSubtitle}" Margin="0,10,0,0"
+                       Text="Control how the browser looks, how much memory background tabs use, and whether this PC volunteers for the Sure DNS network. Every setting is saved encrypted on this PC." />
+
+            <!-- Appearance -->
+            <Border Style="{StaticResource Card}" Margin="0,24,0,0">
+                <StackPanel>
+                    <TextBlock Text="APPEARANCE &amp; STARTUP" Style="{StaticResource SectionLabel}" />
+                    <Grid Style="{StaticResource SettingRow}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="Theme" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Text="Follow Windows, or keep a light or dark look." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <ComboBox x:Name="ThemeCombo" Grid.Column="1" Style="{StaticResource ModernComboBox}" Width="170" VerticalAlignment="Center" SelectionChanged="ThemeCombo_SelectionChanged">
+                            <ComboBoxItem Content="System" />
+                            <ComboBoxItem Content="Light" />
+                            <ComboBoxItem Content="Dark" />
+                        </ComboBox>
+                    </Grid>
+                    <Border Style="{StaticResource SeparatorLine}" />
+                    <Grid Style="{StaticResource SettingRow}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="Search engine" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Text="Used when you type words in the address bar." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <ComboBox x:Name="SearchCombo" Grid.Column="1" Style="{StaticResource ModernComboBox}" Width="170" VerticalAlignment="Center" SelectionChanged="SearchCombo_SelectionChanged">
+                            <ComboBoxItem Content="DuckDuckGo" />
+                            <ComboBoxItem Content="Bing" />
+                            <ComboBoxItem Content="Google" />
+                            <ComboBoxItem Content="Brave" />
+                        </ComboBox>
+                    </Grid>
+                    <Border Style="{StaticResource SeparatorLine}" />
+                    <Grid Style="{StaticResource SettingRow}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="Home page" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Text="Opens when you select Home. Use sure://newtab, sure://hosting, or a web address." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <TextBox x:Name="HomepageBox" Grid.Column="1" Width="260" Height="36" VerticalContentAlignment="Center" VerticalAlignment="Center" LostFocus="HomepageBox_LostFocus" KeyDown="HomepageBox_KeyDown" />
+                    </Grid>
+                    <Border Style="{StaticResource SeparatorLine}" />
+                    <Grid Style="{StaticResource SettingRow}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="Restore tabs" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Text="Reopen tabs from your last session. Restored tabs stay asleep until you select them." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="RestoreCheck" Grid.Column="1" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Checked="RestoreCheck_Changed" Unchecked="RestoreCheck_Changed" />
+                    </Grid>
+                    <Border Style="{StaticResource SeparatorLine}" />
+                    <Grid Style="{StaticResource SettingRow}" Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="Favorites bar" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Text="Show your saved pages below the address bar." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="FavBarCheck" Grid.Column="1" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Checked="FavBarCheck_Changed" Unchecked="FavBarCheck_Changed" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Memory Saver -->
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="MEMORY SAVER" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="Keep memory use low" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0"
+                                       Text="Tabs load only when you open them, and hidden tabs pause. Memory Saver goes further and releases the page memory of inactive tabs. When you return to a sleeping tab, it reloads." />
+                        </StackPanel>
+                        <ComboBox x:Name="MemoryCombo" Grid.Column="1" Style="{StaticResource ModernComboBox}" Width="170" VerticalAlignment="Top" SelectionChanged="MemoryCombo_SelectionChanged">
+                            <ComboBoxItem Content="Off" />
+                            <ComboBoxItem Content="Balanced" />
+                            <ComboBoxItem Content="Maximum" />
+                        </ComboBox>
+                    </Grid>
+                    <TextBlock x:Name="MemorySummaryText" FontSize="13" Foreground="{DynamicResource AccentTextBrush}" TextWrapping="Wrap" Margin="0,14,0,0" />
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <Button Style="{StaticResource SecondaryButton}" Content="Sleep inactive tabs now" Click="SleepInactiveButton_Click" />
+                        <Button Style="{StaticResource LinkButton}" Content="Open Performance" Margin="10,0,0,0" Click="OpenPerformance_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Privacy -->
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <TextBlock Text="PRIVACY &amp; DATA" Style="{StaticResource SectionLabel}" />
+                    <Grid Style="{StaticResource SettingRow}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="Private session for every page" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,3,0,0"
+                                       Text="Web pages run in a fresh private session each time you open Sure Browser. Cookies, site storage, and sign-ins are cleared when you close the app." />
+                        </StackPanel>
+                        <Border Grid.Column="1" Width="34" Height="34" CornerRadius="10" Background="{DynamicResource SuccessSoftBrush}" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="{DynamicResource SuccessBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                    <Border Style="{StaticResource SeparatorLine}" />
+                    <Grid Style="{StaticResource SettingRow}">
+                        <StackPanel>
+                            <TextBlock Text="Encrypted data on this PC" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,3,0,0"
+                                       Text="Settings, browsing history, favorites, downloads, open tabs, your domain key, the Sure DNS registry copy, and hosting settings are stored in %LocalAppData%\SureBrowser\data and locked with Windows DPAPI for your Windows account. Nothing is sent to a Sure Browser server, because there is none." />
+                        </StackPanel>
+                    </Grid>
+                    <Border Style="{StaticResource SeparatorLine}" />
+                    <Grid Style="{StaticResource SettingRow}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Clear local data" Style="{StaticResource SettingTitle}" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,3,0,0" Text="Remove records kept on this PC. Your domain names and keys stay." />
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                <Button Style="{StaticResource SecondaryButton}" Content="Clear history" Click="ClearHistory_Click" />
+                                <Button Style="{StaticResource SecondaryButton}" Content="Clear favorites" Margin="8,0,0,0" Click="ClearFavorites_Click" />
+                                <Button Style="{StaticResource SecondaryButton}" Content="Clear downloads list" Margin="8,0,0,0" Click="ClearDownloads_Click" />
+                            </StackPanel>
+                            <TextBlock x:Name="PrivacyStatusText" FontSize="12.5" Foreground="{DynamicResource SuccessBrush}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Volunteer DNS -->
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <TextBlock Text="VOLUNTEER DNS" Style="{StaticResource SectionLabel}" />
+                    <Grid Style="{StaticResource SettingRow}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="Help host the Sure DNS network" Style="{StaticResource SettingTitle}" FontSize="16" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0"
+                                       Text="Every open browser helps run this network. While this setting is on, your PC answers encrypted Sure DNS lookups for other users, relays their encrypted site requests, and can host your own claimed domains. You can opt out at any time with this switch." />
+                        </StackPanel>
+                        <CheckBox x:Name="VolunteerToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Checked="VolunteerToggle_Changed" Unchecked="VolunteerToggle_Changed" />
+                    </Grid>
+                    <Border Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="16,12">
+                        <StackPanel>
+                            <TextBlock x:Name="VolunteerStatsText" FontSize="12.5" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" LineHeight="20" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,8,0,0"
+                                       Text="Privacy promise: your IP address is not shown in the app, in records, or in logs. Peers see only your short random node ID. Lookups and site traffic are encrypted end to end between the browser and the host, so relays cannot read them. Other users never see your data or your files." />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource HelperText}" Margin="0,12,0,0"
+                               Text="If you turn volunteering off, this browser can still look up Sure DNS names and visit sites while other volunteers are online. Your hosted sites switch to local preview only." />
+                </StackPanel>
+            </Border>
+
+            <!-- Updates -->
+            <Border x:Name="UpdatesCard" Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                            <TextBlock Text="UPDATES" Style="{StaticResource SectionLabel}" />
+                            <TextBlock x:Name="UpdateTitleText" Text="Sure Browser v1.0.0" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0"
+                                       Text="Sure Browser checks the official GitHub release page for a newer MSI. When you select Install update, it downloads the installer, checks its SHA-256 hash, closes, and installs the new version for you." />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Vertical" VerticalAlignment="Top">
+                            <Button x:Name="UpdateCheckButton" Style="{StaticResource AccentButton}" Content="Check for updates" Click="UpdateCheckButton_Click" />
+                            <Button x:Name="UpdateInstallButton" Style="{StaticResource SecondaryButton}" Content="Install update" Margin="0,8,0,0" Visibility="Collapsed" Click="UpdateInstallButton_Click" />
+                        </StackPanel>
+                    </Grid>
+                    <CheckBox x:Name="AutoUpdateCheck" Style="{StaticResource ModernCheckBox}" Content="Check automatically when I open Sure Browser (at most every 6 hours)" Margin="0,14,0,0" Checked="AutoUpdateCheck_Changed" Unchecked="AutoUpdateCheck_Changed" />
+                    <TextBlock x:Name="UpdateStatusText" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,12,0,0" Text="Not checked yet." />
+                    <ProgressBar x:Name="UpdateProgress" Style="{StaticResource SlimProgress}" Minimum="0" Maximum="100" Value="0" Margin="0,10,0,0" Visibility="Collapsed" />
+                    <Border x:Name="UpdateNotesBox" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="10" Padding="14,10" Margin="0,10,0,0" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="WHAT'S NEW" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock x:Name="UpdateNotesText" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="19" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- About -->
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <TextBlock Text="ABOUT" Style="{StaticResource SectionLabel}" />
+                    <TextBlock Text="Sure Browser" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
+                    <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0" MaxWidth="720" HorizontalAlignment="Left"
+                               Text="A native Windows browser built for low memory use. It uses the Microsoft Edge WebView2 engine that is already part of Windows, with a custom tab manager, private sessions, encrypted local storage, and a volunteer-hosted encrypted DNS overlay for Sure DNS domains (.sure, .com, .net, .site, .xyz, .cc, and .you). It is not built on Electron." />
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <Button Style="{StaticResource SecondaryButton}" Content="Open GitHub repository" Click="OpenGitHub_Click" />
+                        <Button Style="{StaticResource SecondaryButton}" Content="Open data folder" Margin="8,0,0,0" Click="OpenDataFolder_Click" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource HelperText}" Margin="0,14,0,0"
+                               Text="Honest limits: Sure DNS is a separate encrypted overlay, not the public ICANN registry, so normal apps cannot open .sure names. A name under .com, .net, .site, .xyz, .cc, or .you resolves on Sure only when a matching signed Sure record exists. Signed Sure pages travel over http inside the encrypted tunnel, without a separate HTTPS certificate. Anonymity from relays improves as more volunteers join, and is strongest with several independent relays online." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

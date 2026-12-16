@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>SureBrowser</AssemblyName>
+    <RootNamespace>SureBrowser</RootNamespace>
+    <ApplicationIcon>Assets\sure.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>Sure Browser</Product>
+    <AssemblyTitle>Sure Browser</AssemblyTitle>
+    <Description>Private, low-memory web browser with a volunteer-hosted encrypted DNS network.</Description>
+    <Company>Sure Browser</Company>
+    <Copyright>Copyright (c) 2026 Sure Browser contributors</Copyright>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SureBrowser.Core\SureBrowser.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\sure.ico" />
+  </ItemGroup>
+
+</Project>

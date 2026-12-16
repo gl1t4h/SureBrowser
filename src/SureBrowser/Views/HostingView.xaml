@@ -1,0 +1,91 @@
+<UserControl x:Class="SureBrowser.Views.HostingView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}"
+             Background="{DynamicResource PageBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="1040" Margin="40,36,40,48">
+            <TextBlock Text="SITE HOSTING" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="Put your site on Sure DNS" Style="{StaticResource PageTitle}" Margin="0,8,0,0" />
+            <TextBlock Style="{StaticResource PageSubtitle}" Margin="0,10,0,0" MaxWidth="760" HorizontalAlignment="Left"
+                       Text="Claim a free domain with the TLD you want (.sure, .com, .net, .site, .xyz, .cc, or .you), choose your website files, and share it from your PC. Visitors reach your site through encrypted volunteer relays. Your IP address is never placed in a domain record." />
+
+            <Border x:Name="VolunteerNotice" Visibility="Collapsed" Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1" CornerRadius="12" Padding="16,12" Margin="0,20,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource TextBrush}"
+                               Text="Volunteer DNS is off. Your site can still preview on this PC, but other people cannot reach it until you turn volunteering back on." />
+                    <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Open Settings" Click="OpenSettings_Click" Margin="14,0,0,0" />
+                </Grid>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,24,0,0">
+                <StackPanel>
+                    <TextBlock Text="STEP 1 · CLAIM" Style="{StaticResource SectionLabel}" />
+                    <TextBlock Text="Pick your address" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,8,0,0" />
+                    <TextBlock Style="{StaticResource HelperText}" Margin="0,6,0,0" MaxWidth="720" HorizontalAlignment="Left"
+                               Text="Use 1–32 lowercase letters, numbers, or hyphens, then choose a TLD from the list. The first person to claim a name owns it with an encrypted key on their PC." />
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <TextBox x:Name="DomainBox" Width="220" Height="38" VerticalContentAlignment="Center" KeyDown="DomainBox_KeyDown" ToolTip="Domain name without the TLD" />
+                        <ComboBox x:Name="TldCombo" Width="104" Height="38" Style="{StaticResource ModernComboBox}" SelectedIndex="3" Margin="8,0,12,0" VerticalAlignment="Center" ToolTip="Top-level domain (TLD)">
+                            <ComboBoxItem Content=".com" />
+                            <ComboBoxItem Content=".net" />
+                            <ComboBoxItem Content=".site" />
+                            <ComboBoxItem Content=".sure" />
+                            <ComboBoxItem Content=".xyz" />
+                            <ComboBoxItem Content=".cc" />
+                            <ComboBoxItem Content=".you" />
+                        </ComboBox>
+                        <Button x:Name="CheckButton" Style="{StaticResource SecondaryButton}" Content="Check name" Click="CheckButton_Click" Margin="0,0,8,0" />
+                        <Button x:Name="ClaimButton" Style="{StaticResource AccentButton}" Content="Claim domain" Click="ClaimButton_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="ClaimStatusText" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,12,0,0" Text="Type a name and choose a TLD to see if it is free." />
+                </StackPanel>
+            </Border>
+
+            <Grid Margin="0,30,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="YOUR DOMAINS" Style="{StaticResource SectionLabel}" />
+                    <TextBlock Text="Choose files and start hosting" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,6,0,0" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" VerticalAlignment="Bottom" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                           Text="HTML folder? Leave the command empty. Other app? Enter its start command." />
+            </Grid>
+            <StackPanel x:Name="SitesPanel" />
+
+            <Border Style="{StaticResource Card}" Margin="0,20,0,0">
+                <StackPanel>
+                    <TextBlock Text="HOW IT WORKS" Style="{StaticResource SectionLabel}" />
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="1 · Claim" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0" Text="Your browser signs the claim for your name and chosen TLD with your private key. Other users see the public record only." />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="2 · Choose files" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0" Text="Pick a folder for HTML sites, or enter a command such as npm start and the local port it uses. The command runs on your PC with your user rights." />
+                        </StackPanel>
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="3 · Go live" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0" Text="Your PC opens an outbound encrypted tunnel to volunteer relays. Requests are sealed end to end, so relays cannot read your site traffic." />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

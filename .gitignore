@@ -1,0 +1,23 @@
+# Build output
+bin/
+obj/
+publish/
+artifacts/
+*.user
+*.suo
+*.wixpdb
+*.wixobj
+
+# IDE folders
+.vs/
+.vscode/
+.idea/
+
+# Test output
+TestResults/
+*.trx
+
+# Temporary files and agent metadata
+*.tmp
+*.log
+.freebuff/

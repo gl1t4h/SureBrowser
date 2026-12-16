@@ -1,0 +1,103 @@
+# Sure Browser
+
+Sure Browser is a private, low-memory web browser for Windows with a volunteer-hosted, encrypted DNS network. Users can claim a free domain, choose a top-level domain (TLD) from a drop-down list (`.com`, `.net`, `.site`, `.sure`, `.xyz`, `.cc`, `.you`), pick files from their PC, and share the site from their own computer.
+
+It is **not** built with Electron. The browser shell is a native C# / .NET 9 WPF app, and web pages render in the Microsoft Edge WebView2 engine that is already part of Windows.
+
+- Repository: <https://github.com/gl1t4h/SureBrowser>
+- Release installer: see the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest) (`SureBrowser-1.0.0-x64.msi` + `SHA256SUMS.txt`)
+
+## Features
+
+- **Edge-style browser UI**: tabs, address bar with search, back / forward / reload / home, favorites bar, downloads, history, menu, light and dark themes, window controls, and keyboard shortcuts (Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+L, Ctrl+R, F5, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Tab, zoom, Alt+Left/Right).
+- **Low memory use**:
+  - Native WPF shell: built-in pages (New tab, Site Hosting, Settings, History, Favorites, Downloads, Performance) are drawn by the app, not by web pages.
+  - Lazy tabs: a new tab uses no page engine until you open a web page.
+  - One shared WebView2 environment with `--process-per-site`, a renderer limit of 4, a 384 MB JavaScript heap cap per page, and small disk/media caches.
+  - Hidden tabs pause with `TrySuspendAsync()`. Inactive tabs sleep and release page memory after 5 minutes (Maximum) or 30 minutes (Balanced); Memory Saver can be turned off.
+  - Restored tabs from the last session stay asleep until selected.
+  - No background service runs after the browser closes.
+- **Private session**: every web page runs in a fresh WebView2 InPrivate profile, which is deleted when the app closes.
+- **Encrypted local data**: settings, history, favorites, download list, open tabs, identity keys, the Sure DNS registry copy, and hosting configuration are stored in `%LocalAppData%\SureBrowser\data` and locked with Windows DPAPI for your Windows account. WebView2 profile data stays in a temporary folder and is removed on exit.
+- **No IP addresses shown**: the UI shows counts only. No IP addresses are shown in the app, in domain records, or in logs.
+- **Volunteer DNS network (opt-out)**:
+  - Every open browser helps run the network by default. You can turn it off at any time in Settings or from the New tab status card.
+  - Each node runs a mutual-TLS (TLS 1.3 / 1.2 with self-signed node certificates; Node ID = certificate fingerprint) listener on port 43811 or the next free port.
+  - Peers are found through a public BitTorrent DHT swarm (only a random DHT ID and the peer port are announced), LAN UDP broadcast, and best-effort UPnP port mapping.
+  - DNS lookups and site fetches use ECDH P-256 + AES-256-GCM ECIES onion routing (up to 3 hops). Relays and gateways cannot read the request or see the visitor's IP address in the payload.
+- **Site Hosting (menu → Site Hosting)**:
+  - Claim a free domain: type a name, pick a TLD from the drop-down (`.com`, `.net`, `.site`, `.sure`, `.xyz`, `.cc`, `.you`), then **Check name** and **Claim domain**.
+  - Claims are signed hash-chain records owned by your ECDSA P-256 owner key. Concurrent first claims converge to the lower record hash on every node.
+  - Choose a website folder from your PC for static HTML/CSS/JS, or enter an optional start command (for example `npm start` or `node server.js`). `PORT`, `SURE_SITE_PORT`, and `HOST` are set for the command; the app waits for the port to open.
+  - Your PC opens outbound encrypted tunnels to up to two volunteer gateway relays. Site requests and responses are sealed end-to-end (ECDH + AES-GCM) and fetched by the host from its local static server or local app port only.
+  - Local preview works even before a relay connects. Relays/gateways never see your IP in domain records, and visitors do not see each other.
+- **Updates**: checks the official GitHub release page for a newer MSI (automatically at most every 6 hours, or manually in Settings), downloads it, verifies its SHA-256 against `SHA256SUMS.txt`, closes, and starts `msiexec /i ... /passive /norestart`.
+
+## Install
+
+1. Download `SureBrowser-1.0.0-x64.msi` from the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest).
+2. Run the MSI. It installs for the current user only, so it does not need administrator rights. Files go to `%LocalAppData%\Programs\SureBrowser`, with Start Menu and Desktop shortcuts.
+3. Sure Browser uses the Microsoft Edge WebView2 Runtime. It is already installed on current Windows 10 and Windows 11 PCs. If it is missing, install the Evergreen WebView2 Runtime from Microsoft.
+
+The self-contained build includes the .NET runtime, so you do not need to install .NET separately.
+
+## Using .sure and other Sure DNS names
+
+- `.sure` names always resolve through Sure DNS (for example `http://coffee.sure`).
+- For `.com`, `.net`, `.site`, `.xyz`, `.cc`, and `.you`, the browser uses the normal internet unless a matching signed Sure DNS record exists:
+  - The local proxy first checks the local registry, then makes one short Sure network lookup (results are cached in memory). If a record exists, the request is served through Sure DNS. If not, the request goes to the normal web.
+  - When you claim a name on this PC, opening `name.tld` or `https://name.tld` in the address bar goes to `http://name.tld` and loads your hosted site.
+  - For sites under non-`.sure` TLDs hosted on another PC, type the `http://` address (for example `http://studio.xyz`). HTTPS is not available for Sure-hosted sites because there is no public certificate authority for the overlay.
+
+## Privacy and security model
+
+- **Encryption in transit**: peer links use TLS with mutual certificate authentication; onion layers and site request/response payloads use ECIES with ephemeral ECDH P-256 keys and AES-256-GCM. Domain records are hashed and signed with ECDSA P-256.
+- **Encryption at rest**: all user data files use Windows DPAPI with app entropy and the current Windows user scope. A different user or PC cannot read them.
+- **Data not collected**: there is no Sure Browser account, telemetry server, or analytics. History and favorites never leave your PC. The registry sync shares only signed public domain records and site routes (gateway host/port, public keys, tunnel IDs) — never your IP address or files.
+- **Network exposure**: while volunteering, your node accepts encrypted peer connections on its listener port (and may request a UPnP mapping for it). Peer and exit-node operators can see that a connection comes from your IP address at the network layer, as with any peer-to-peer network. Onion routing hides which visitor asked for which site from individual hops when enough independent peers are online. Use a VPN if you need to hide your IP from peers.
+
+### Honest limits
+
+- Sure DNS is a separate encrypted overlay, not the public ICANN DNS. Normal apps and browsers cannot open `.sure` names.
+- Names under common TLDs (`.com`, `.net`, etc.) are only resolved on Sure when a matching signed Sure record exists. Sure claims are first-come-first-served and do not give you ownership of the real-world domain. A malicious local network peer could try to claim a name before you; records with the lower hash win on conflicts.
+- `.sure` HTTPS is not supported; Sure pages use `http://` inside the encrypted overlay tunnel. The `http://` URL means the local browser-to-proxy hop and the page itself have no TLS certificate, but the data between browser and host is still encrypted end-to-end by the overlay.
+- Peer discovery is best effort. With few volunteers online, sites may show "waiting for a volunteer relay". More volunteers make relays and anonymity stronger.
+- Sites run commands with your Windows user rights. Only start commands and folders you trust.
+
+## Build from source
+
+Requirements: Windows 10/11 x64, .NET 9 SDK, Node.js (only for one self-test that hosts a command site; test skips it if Node.js is not at `C:\Program Files\nodejs\node.exe`), and WiX 6 as a .NET tool for the MSI (`dotnet tool install --global wix --version 6.0.2`).
+
+```powershell
+# Build everything
+dotnet build SureBrowser.sln
+
+# Core self-tests (crypto, DPAPI, registry chains, TLD rules, 4-node network, .xyz proxy hosting, command hosting, updates)
+dotnet run --project tests/SureBrowser.SelfTest/SureBrowser.SelfTest.csproj
+
+# UI smoke tests (the second one claims uismoke.xyz and opens the hosted site in WebView2)
+dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- "https://example.com/" 40
+dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --local-tld 30
+
+# Publish self-contained win-x64 app and build the MSI (artifacts/SureBrowser-1.0.0-x64.msi + SHA256SUMS.txt)
+powershell -ExecutionPolicy Bypass -File tools/build-release.ps1
+```
+
+The app icon is generated by `tools/make-icon.ps1` into `src/SureBrowser/Assets/sure.ico`.
+
+## Project layout
+
+- `src/SureBrowser.Core/`
+  - `Security/` — DPAPI `SecureStore`, ECDSA/ECDH identities, ECIES.
+  - `Dns/` — `Domains` (TLD rules), signed hash-chain registry, wire protocol + mutual TLS, `SureNode` (peer mesh, onion routing, resolve/fetch), `TunnelHub` (gateway + host tunnels), discovery (DHT, LAN, UPnP), error pages.
+  - `Hosting/` — `SiteHostingService` (claim, static server or command process, local preview, gateway tunnels), `LocalProxyServer` (loopback proxy for Sure DNS + normal HTTP/CONNECT), static server, local client.
+  - `App/` — encrypted settings, history, favorites, downloads, `UpdateService`.
+- `src/SureBrowser/` — WPF shell: `MainWindow`, `AppServices`, themes, views (`NewTabView`, `HostingView`, `SettingsView`, `PerformanceView`, `ListPageView`).
+- `tests/SureBrowser.SelfTest/` — core self-tests.
+- `tests/SureBrowser.UiSmoke/` — real MainWindow + WebView2 smoke tests.
+- `installer/SureBrowser.wxs` — per-user WiX 6 MSI definition.
+- `tools/` — release build and icon scripts.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
