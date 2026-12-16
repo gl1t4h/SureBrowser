@@ -68,25 +68,8 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,20,0">
-                            <TextBlock Text="Search engine" Style="{StaticResource SettingTitle}" />
-                            <TextBlock Text="Used when you type words in the address bar." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
-                        </StackPanel>
-                        <ComboBox x:Name="SearchCombo" Grid.Column="1" Style="{StaticResource ModernComboBox}" Width="170" VerticalAlignment="Center" SelectionChanged="SearchCombo_SelectionChanged">
-                            <ComboBoxItem Content="DuckDuckGo" />
-                            <ComboBoxItem Content="Bing" />
-                            <ComboBoxItem Content="Google" />
-                            <ComboBoxItem Content="Brave" />
-                        </ComboBox>
-                    </Grid>
-                    <Border Style="{StaticResource SeparatorLine}" />
-                    <Grid Style="{StaticResource SettingRow}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
                             <TextBlock Text="Home page" Style="{StaticResource SettingTitle}" />
-                            <TextBlock Text="Opens when you select Home. Use sure://newtab, sure://hosting, or a web address." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
+                            <TextBlock Text="Opens when you select Home. Use sure://newtab, sure://hosting, or a Sure site address." Style="{StaticResource HelperText}" Margin="0,3,0,0" />
                         </StackPanel>
                         <TextBox x:Name="HomepageBox" Grid.Column="1" Width="260" Height="36" VerticalContentAlignment="Center" VerticalAlignment="Center" LostFocus="HomepageBox_LostFocus" KeyDown="HomepageBox_KeyDown" />
                     </Grid>
@@ -211,7 +194,7 @@
                         </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource HelperText}" Margin="0,12,0,0"
-                               Text="If you turn volunteering off, this browser can still look up Sure DNS names and visit sites while other volunteers are online. Your hosted sites switch to local preview only." />
+                               Text="If you turn volunteering off, your PC stops answering lookups and relaying site requests. Other volunteers can still open Sure sites. Your hosted sites switch to local preview only." />
                 </StackPanel>
             </Border>
 
@@ -225,7 +208,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,20,0">
                             <TextBlock Text="UPDATES" Style="{StaticResource SectionLabel}" />
-                            <TextBlock x:Name="UpdateTitleText" Text="Sure Browser v1.0.0" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
+                            <TextBlock x:Name="UpdateTitleText" Text="Sure Browser v1.1.0" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
                             <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0"
                                        Text="Sure Browser checks the official GitHub release page for a newer MSI. When you select Install update, it downloads the installer, checks its SHA-256 hash, closes, and installs the new version for you." />
                         </StackPanel>
@@ -252,13 +235,12 @@
                     <TextBlock Text="ABOUT" Style="{StaticResource SectionLabel}" />
                     <TextBlock Text="Sure Browser" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
                     <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0" MaxWidth="720" HorizontalAlignment="Left"
-                               Text="A native Windows browser built for low memory use. It uses the Microsoft Edge WebView2 engine that is already part of Windows, with a custom tab manager, private sessions, encrypted local storage, and a volunteer-hosted encrypted DNS overlay for Sure DNS domains (.sure, .com, .net, .site, .xyz, .cc, and .you). It is not built on Electron." />
+                               Text="A native Windows browser built for low memory use. It uses the Microsoft Edge WebView2 engine that is already part of Windows, with a custom tab manager, private sessions, encrypted local storage, and a volunteer-hosted encrypted DNS overlay. Sure Browser opens only sites hosted on Sure DNS (.sure, .com, .net, .site, .xyz, .cc, and .you) when a signed Sure record exists. It does not search the web and cannot open normal websites. Invalid addresses or names with no Sure record show “Cannot find records for the URL”. It is not built on Electron." />
                     <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                        <Button Style="{StaticResource SecondaryButton}" Content="Open GitHub repository" Click="OpenGitHub_Click" />
-                        <Button Style="{StaticResource SecondaryButton}" Content="Open data folder" Margin="8,0,0,0" Click="OpenDataFolder_Click" />
+                        <Button Style="{StaticResource SecondaryButton}" Content="Open data folder" Click="OpenDataFolder_Click" />
                     </StackPanel>
                     <TextBlock Style="{StaticResource HelperText}" Margin="0,14,0,0"
-                               Text="Honest limits: Sure DNS is a separate encrypted overlay, not the public ICANN registry, so normal apps cannot open .sure names. A name under .com, .net, .site, .xyz, .cc, or .you resolves on Sure only when a matching signed Sure record exists. Signed Sure pages travel over http inside the encrypted tunnel, without a separate HTTPS certificate. Anonymity from relays improves as more volunteers join, and is strongest with several independent relays online." />
+                               Text="Honest limits: Sure DNS is a separate encrypted overlay, not the public ICANN registry. Normal apps cannot open .sure names, and Sure Browser blocks normal websites and web search. A name under .com, .net, .site, .xyz, .cc, or .you opens only when a matching signed Sure record exists; otherwise Sure Browser shows “Cannot find records for the URL”. Signed Sure pages travel over http inside the encrypted tunnel, without a separate HTTPS certificate. Anonymity from relays improves as more volunteers join, and is strongest with several independent relays online." />
                 </StackPanel>
             </Border>
         </StackPanel>

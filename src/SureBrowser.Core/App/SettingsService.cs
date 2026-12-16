@@ -5,7 +5,6 @@ namespace SureBrowser.Core.App;
 public sealed class BrowserSettings
 {
     public string Theme { get; set; } = "System";
-    public string SearchEngine { get; set; } = "DuckDuckGo";
     public string Homepage { get; set; } = "sure://newtab";
     public bool RestoreTabs { get; set; } = true;
     public bool ShowFavoritesBar { get; set; } = true;

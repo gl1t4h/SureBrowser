@@ -1,15 +1,18 @@
 # Sure Browser
 
-Sure Browser is a private, low-memory web browser for Windows with a volunteer-hosted, encrypted DNS network. Users can claim a free domain, choose a top-level domain (TLD) from a drop-down list (`.com`, `.net`, `.site`, `.sure`, `.xyz`, `.cc`, `.you`), pick files from their PC, and share the site from their own computer.
+Sure Browser is a private, low-memory browser for Windows that only opens sites hosted on its volunteer-hosted, encrypted DNS network. Users can claim a free domain, choose a top-level domain (TLD) from a drop-down list (`.com`, `.net`, `.site`, `.sure`, `.xyz`, `.cc`, `.you`), pick files from their PC, and share the site from their own computer.
+
+Sure Browser does **not** open normal websites that work in Edge or Chrome, and it has **no web search**. All outside HTTP and HTTPS access is blocked. If you enter an address that is not a valid URL, has no Sure record, or is not hosted on Sure DNS, the browser shows **Cannot find records for the URL**.
 
 It is **not** built with Electron. The browser shell is a native C# / .NET 9 WPF app, and web pages render in the Microsoft Edge WebView2 engine that is already part of Windows.
 
 - Repository: <https://github.com/gl1t4h/SureBrowser>
-- Release installer: see the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest) (`SureBrowser-1.0.0-x64.msi` + `SHA256SUMS.txt`)
+- Release installer: see the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest) (`SureBrowser-1.1.0-x64.msi` + `SHA256SUMS.txt`)
 
 ## Features
 
-- **Edge-style browser UI**: tabs, address bar with search, back / forward / reload / home, favorites bar, downloads, history, menu, light and dark themes, window controls, and keyboard shortcuts (Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+L, Ctrl+R, F5, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Tab, zoom, Alt+Left/Right).
+- **Edge-style browser UI**: tabs, address bar for Sure site URLs (no search), back / forward / reload / home, favorites bar, downloads, history, menu, light and dark themes, window controls, and keyboard shortcuts (Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+L, Ctrl+R, F5, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Tab, zoom, Alt+Left/Right).
+- **Closed Sure network**: the browser can open only sites claimed and hosted through **Site Hosting** (`sure://hosting`). Requests to any other host fail: WebView2 is forced through the local proxy, has host resolution disabled, and the proxy has no path to the normal web. Plain HTTP to outside hosts is answered with the "Cannot find records for the URL" page, and HTTPS `CONNECT` tunnels are always refused.
 - **Low memory use**:
   - Native WPF shell: built-in pages (New tab, Site Hosting, Settings, History, Favorites, Downloads, Performance) are drawn by the app, not by web pages.
   - Lazy tabs: a new tab uses no page engine until you open a web page.
@@ -35,19 +38,21 @@ It is **not** built with Electron. The browser shell is a native C# / .NET 9 WPF
 
 ## Install
 
-1. Download `SureBrowser-1.0.0-x64.msi` from the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest).
+1. Download `SureBrowser-1.1.0-x64.msi` from the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest).
 2. Run the MSI. It installs for the current user only, so it does not need administrator rights. Files go to `%LocalAppData%\Programs\SureBrowser`, with Start Menu and Desktop shortcuts.
 3. Sure Browser uses the Microsoft Edge WebView2 Runtime. It is already installed on current Windows 10 and Windows 11 PCs. If it is missing, install the Evergreen WebView2 Runtime from Microsoft.
 
 The self-contained build includes the .NET runtime, so you do not need to install .NET separately.
 
-## Using .sure and other Sure DNS names
+## Opening Sure sites
 
-- `.sure` names always resolve through Sure DNS (for example `http://coffee.sure`).
-- For `.com`, `.net`, `.site`, `.xyz`, `.cc`, and `.you`, the browser uses the normal internet unless a matching signed Sure DNS record exists:
-  - The local proxy first checks the local registry, then makes one short Sure network lookup (results are cached in memory). If a record exists, the request is served through Sure DNS. If not, the request goes to the normal web.
-  - When you claim a name on this PC, opening `name.tld` or `https://name.tld` in the address bar goes to `http://name.tld` and loads your hosted site.
-  - For sites under non-`.sure` TLDs hosted on another PC, type the `http://` address (for example `http://studio.xyz`). HTTPS is not available for Sure-hosted sites because there is no public certificate authority for the overlay.
+Sure Browser accepts only addresses under the Sure DNS TLDs (`.sure`, `.com`, `.net`, `.site`, `.xyz`, `.cc`, `.you`). Anything else is rejected with **Cannot find records for the URL**. There is no search: words in the address bar are not sent to a search engine.
+
+- Type a Sure site address, for example `name.sure`, `http://name.sure`, `studio.xyz`, or `http://studio.xyz`. `https://` links for Sure names are rewritten to `http://` inside the encrypted overlay.
+- `.sure` names always resolve through Sure DNS. Names under `.com`, `.net`, `.site`, `.xyz`, `.cc`, and `.you` open only when a matching signed Sure record exists. The local proxy checks the local registry, then makes one short Sure network lookup (results are cached in memory).
+- If the name is not claimed, or the URL is not valid, the browser shows **Cannot find records for the URL**. To make a site, open the menu, choose **Site Hosting**, claim a domain, pick your files (and optional start command), and start hosting.
+- Sites under non-`.sure` TLDs hosted on another PC can be opened by typing the `http://` address (for example `http://studio.xyz`). HTTPS is not available for Sure-hosted sites because there is no public certificate authority for the overlay.
+- Normal websites (for example `example.com` or `wikipedia.org`) do not open, even if a real site exists at that name. Sure Browser never connects to them.
 
 ## Privacy and security model
 
@@ -58,8 +63,8 @@ The self-contained build includes the .NET runtime, so you do not need to instal
 
 ### Honest limits
 
-- Sure DNS is a separate encrypted overlay, not the public ICANN DNS. Normal apps and browsers cannot open `.sure` names.
-- Names under common TLDs (`.com`, `.net`, etc.) are only resolved on Sure when a matching signed Sure record exists. Sure claims are first-come-first-served and do not give you ownership of the real-world domain. A malicious local network peer could try to claim a name before you; records with the lower hash win on conflicts.
+- Sure DNS is a separate encrypted overlay, not the public ICANN DNS. Normal apps and browsers cannot open `.sure` names. Sure Browser does not open normal websites and has no web search.
+- Names under common TLDs (`.com`, `.net`, etc.) open on Sure only when a matching signed Sure record exists; otherwise Sure Browser shows "Cannot find records for the URL". Sure claims are first-come-first-served and do not give you ownership of the real-world domain. A malicious local network peer could try to claim a name before you; records with the lower hash win on conflicts.
 - `.sure` HTTPS is not supported; Sure pages use `http://` inside the encrypted overlay tunnel. The `http://` URL means the local browser-to-proxy hop and the page itself have no TLS certificate, but the data between browser and host is still encrypted end-to-end by the overlay.
 - Peer discovery is best effort. With few volunteers online, sites may show "waiting for a volunteer relay". More volunteers make relays and anonymity stronger.
 - Sites run commands with your Windows user rights. Only start commands and folders you trust.
@@ -75,11 +80,12 @@ dotnet build SureBrowser.sln
 # Core self-tests (crypto, DPAPI, registry chains, TLD rules, 4-node network, .xyz proxy hosting, command hosting, updates)
 dotnet run --project tests/SureBrowser.SelfTest/SureBrowser.SelfTest.csproj
 
-# UI smoke tests (the second one claims uismoke.xyz and opens the hosted site in WebView2)
-dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- "https://example.com/" 40
+# UI smoke tests (blocked outside/invalid URLs, hosted uismoke.xyz site, live GitHub update check)
+dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --blocked 40
 dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --local-tld 30
+dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --update-check
 
-# Publish self-contained win-x64 app and build the MSI (artifacts/SureBrowser-1.0.0-x64.msi + SHA256SUMS.txt)
+# Publish self-contained win-x64 app and build the MSI (artifacts/SureBrowser-1.1.0-x64.msi + SHA256SUMS.txt)
 powershell -ExecutionPolicy Bypass -File tools/build-release.ps1
 ```
 
@@ -90,7 +96,7 @@ The app icon is generated by `tools/make-icon.ps1` into `src/SureBrowser/Assets/
 - `src/SureBrowser.Core/`
   - `Security/` — DPAPI `SecureStore`, ECDSA/ECDH identities, ECIES.
   - `Dns/` — `Domains` (TLD rules), signed hash-chain registry, wire protocol + mutual TLS, `SureNode` (peer mesh, onion routing, resolve/fetch), `TunnelHub` (gateway + host tunnels), discovery (DHT, LAN, UPnP), error pages.
-  - `Hosting/` — `SiteHostingService` (claim, static server or command process, local preview, gateway tunnels), `LocalProxyServer` (loopback proxy for Sure DNS + normal HTTP/CONNECT), static server, local client.
+  - `Hosting/` — `SiteHostingService` (claim, static server or command process, local preview, gateway tunnels), `LocalProxyServer` (loopback proxy for Sure DNS only; blocks all other hosts and CONNECT tunnels), static server, local client.
   - `App/` — encrypted settings, history, favorites, downloads, `UpdateService`.
 - `src/SureBrowser/` — WPF shell: `MainWindow`, `AppServices`, themes, views (`NewTabView`, `HostingView`, `SettingsView`, `PerformanceView`, `ListPageView`).
 - `tests/SureBrowser.SelfTest/` — core self-tests.

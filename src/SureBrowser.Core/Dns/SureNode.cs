@@ -781,7 +781,7 @@ public sealed class SureNode : IAsyncDisposable
     public async Task<SiteHttpResponse> FetchSiteAsync(string domain, SiteHttpRequest request, CancellationToken ct = default)
     {
         if (!Domains.TryParseHost(domain, out var normalized))
-            return SiteHttpResponse.FromText(400, Pages.Error("That is not a valid .sure address."));
+            return SiteHttpResponse.FromText(404, Pages.NotFoundPage());
 
         var record = await ResolveDomainAsync(normalized, ct).ConfigureAwait(false);
         if (record is null)
@@ -873,9 +873,11 @@ public sealed class SureNode : IAsyncDisposable
     }
 }
 
-/// <summary>Small HTML pages shown inside the browser for .sure domain errors.</summary>
+/// <summary>Small HTML pages shown inside the browser for Sure DNS errors.</summary>
 public static class Pages
 {
+    public const string NotFound = "Cannot find records for the URL";
+
     private static string Wrap(string title, string body) => $$$"""
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>{{{title}}}</title><style>
@@ -888,9 +890,14 @@ public static class Pages
         a{color:#0f6cbd}</style></head><body><div class="card"><span class="badge">Sure DNS</span>{{{body}}}</div></body></html>
         """;
 
-    public static string NotClaimed(string domain) => Wrap("Domain not claimed", $"""
-        <h1><code>{System.Net.WebUtility.HtmlEncode(domain)}</code> is not claimed yet</h1>
-        <p>No one has claimed this domain on Sure DNS. Open the browser menu, choose <strong>Site Hosting</strong>, and claim it for yourself.</p>
+    public static string NotFoundPage() => Wrap(NotFound, $"""
+        <h1>{NotFound}</h1>
+        <p>Sure Browser only opens sites hosted on Sure DNS. Open the browser menu, choose <strong>Site Hosting</strong>, claim a domain, and start hosting your site.</p>
+        """);
+
+    public static string NotClaimed(string domain) => Wrap(NotFound, $"""
+        <h1>{NotFound}</h1>
+        <p>No one has claimed <code>{System.Net.WebUtility.HtmlEncode(domain)}</code> on Sure DNS yet. Open the browser menu, choose <strong>Site Hosting</strong>, and claim it for yourself.</p>
         """);
 
     public static string Offline(string domain, string detail) => Wrap("Site offline", $"""

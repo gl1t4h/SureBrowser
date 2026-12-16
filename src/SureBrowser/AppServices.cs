@@ -9,7 +9,7 @@ namespace SureBrowser;
 /// <summary>Owns all local services for one browser run.</summary>
 public sealed class AppServices : IAsyncDisposable
 {
-    public const string AppVersion = "1.0.0";
+    public const string AppVersion = "1.1.0";
     public const string UpdateRepositoryUrl = "https://github.com/gl1t4h/SureBrowser";
 
     public string DataDir { get; }
@@ -93,7 +93,6 @@ public sealed class AppServices : IAsyncDisposable
     public BrowserSettings CloneSettings() => new()
     {
         Theme = Settings.Theme,
-        SearchEngine = Settings.SearchEngine,
         Homepage = Settings.Homepage,
         RestoreTabs = Settings.RestoreTabs,
         ShowFavoritesBar = Settings.ShowFavoritesBar,
@@ -138,18 +137,6 @@ public sealed class AppServices : IAsyncDisposable
         {
         }
         NetworkChanged?.Invoke();
-    }
-
-    public string SearchUrl(string query)
-    {
-        var template = Settings.SearchEngine switch
-        {
-            "Bing" => "https://www.bing.com/search?q=",
-            "Google" => "https://www.google.com/search?q=",
-            "Brave" => "https://search.brave.com/search?q=",
-            _ => "https://duckduckgo.com/?q=",
-        };
-        return template + Uri.EscapeDataString(query);
     }
 
     public async Task<UpdateCheckResult?> CheckForUpdatesAsync(CancellationToken ct = default)

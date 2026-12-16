@@ -83,6 +83,12 @@ public partial class MainWindow : Window, IBrowserShell
 
     public AppServices Services => _services;
 
+    /// <summary>Error text of the active tab, if any. Used by the UI smoke test.</summary>
+    public string? ActiveErrorText => _activeTab?.ErrorText;
+
+    /// <summary>Address of the active tab. Used by the UI smoke test.</summary>
+    public string ActiveUrl => _activeTab?.Url ?? "";
+
     public MainWindow(AppServices services)
     {
         _services = services;
@@ -250,6 +256,9 @@ public partial class MainWindow : Window, IBrowserShell
         {
             var args =
                 $"--proxy-server=http://127.0.0.1:{_services.Proxy.Port}" +
+                " --proxy-bypass-list=\"<-loopback>\" --disable-quic --dns-prefetch-disable" +
+                " --force-webrtc-ip-handling-policy=disable_non_proxied_udp" +
+                " --host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE 127.0.0.1\"" +
                 " --process-per-site --renderer-process-limit=4 --js-flags=\"--max-old-space-size=384\"" +
                 " --disk-cache-size=67108864 --media-cache-size=16777216" +
                 " --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-breakpad --no-first-run" +
@@ -377,6 +386,12 @@ public partial class MainWindow : Window, IBrowserShell
     private void OnNavigationStarting(BrowserTab tab, CoreWebView2 core, CoreWebView2NavigationStartingEventArgs e)
     {
         var uri = e.Uri ?? "";
+        if (IsNotFoundError(tab))
+        {
+            // The not-found message owns this tab. Ignore late navigations from the old page.
+            e.Cancel = true;
+            return;
+        }
         if (uri.StartsWith("sure://", StringComparison.OrdinalIgnoreCase))
         {
             e.Cancel = true;
@@ -384,25 +399,41 @@ public partial class MainWindow : Window, IBrowserShell
             if (page != BrowserPage.None) Dispatcher.BeginInvoke(() => OpenInternal(page));
             return;
         }
-        if (uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
-            Uri.TryCreate(uri, UriKind.Absolute, out var httpsUri) &&
-            IsSureHost(httpsUri.Host))
-        {
-            e.Cancel = true;
-            var http = "http://" + uri[8..];
-            Dispatcher.BeginInvoke(() => { try { core.Navigate(http); } catch { } });
-            return;
-        }
-        if (!uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-            !uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
-            !uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase))
-        {
-            e.Cancel = true;
-            if (uri.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase))
-                OpenExternal(uri);
-            return;
-        }
         if (uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase)) return;
+        if (!uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            // Sure Browser does not open other schemes or external apps.
+            e.Cancel = true;
+            return;
+        }
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out var navUri) || !string.IsNullOrEmpty(navUri.UserInfo))
+        {
+            e.Cancel = true;
+            Dispatcher.BeginInvoke(() => ShowUrlNotFound(uri, tab));
+            return;
+        }
+        if (navUri.Scheme == Uri.UriSchemeHttps)
+        {
+            e.Cancel = true;
+            if (Domains.TryParseHost(navUri.Host, out _))
+            {
+                // Sure sites are http inside the overlay. The proxy then checks the Sure registry only.
+                var http = "http://" + uri[8..];
+                Dispatcher.BeginInvoke(() => { try { core.Navigate(http); } catch { } });
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(() => ShowUrlNotFound(uri, tab));
+            }
+            return;
+        }
+        if (!Domains.TryParseHost(navUri.Host, out _))
+        {
+            e.Cancel = true;
+            Dispatcher.BeginInvoke(() => ShowUrlNotFound(uri, tab));
+            return;
+        }
 
         tab.Url = uri;
         tab.IsLoading = true;
@@ -422,6 +453,7 @@ public partial class MainWindow : Window, IBrowserShell
 
     private void OnSourceChanged(BrowserTab tab, CoreWebView2 core)
     {
+        if (IsNotFoundError(tab)) return;
         string source;
         try { source = core.Source ?? ""; } catch { return; }
         if (!UrlNavigator.IsWebUrl(source)) return;
@@ -436,6 +468,7 @@ public partial class MainWindow : Window, IBrowserShell
 
     private void OnDocumentTitleChanged(BrowserTab tab, CoreWebView2 core)
     {
+        if (IsNotFoundError(tab)) return;
         string title;
         try { title = core.DocumentTitle ?? ""; } catch { return; }
         if (string.IsNullOrWhiteSpace(title)) title = UrlNavigator.FriendlyHost(tab.Url);
@@ -507,6 +540,7 @@ public partial class MainWindow : Window, IBrowserShell
     private void OnNavigationCompleted(BrowserTab tab, CoreWebView2 core, CoreWebView2NavigationCompletedEventArgs e)
     {
         if (!ReferenceEquals(tab.Web?.CoreWebView2, core)) return;
+        if (IsNotFoundError(tab)) return;
         tab.IsLoading = false;
         tab.CanGoBack = core.CanGoBack;
         tab.CanGoForward = core.CanGoForward;
@@ -673,17 +707,6 @@ public partial class MainWindow : Window, IBrowserShell
         var index = 1;
         while (File.Exists(candidate)) candidate = Path.Combine(directory, $"{stem} ({index++}){ext}");
         return candidate;
-    }
-
-    private static void OpenExternal(string uri)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
-        }
-        catch
-        {
-        }
     }
 
     private void OnWebMessageCommand(string command) => HandleBrowserCommand(command);
@@ -1275,24 +1298,18 @@ public partial class MainWindow : Window, IBrowserShell
             SecurityGlyph.Foreground = (Brush)FindResource("AccentTextBrush");
             SecurityGlyph.ToolTip = "Sure DNS: signed domain on an encrypted overlay";
         }
-        else if (tab.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            SecurityGlyph.Text = "\uE72E";
-            SecurityGlyph.Foreground = (Brush)FindResource("TextSecondaryBrush");
-            SecurityGlyph.ToolTip = "Connection is encrypted with HTTPS";
-        }
         else
         {
             SecurityGlyph.Text = "\uE774";
             SecurityGlyph.Foreground = (Brush)FindResource("WarningBrush");
-            SecurityGlyph.ToolTip = "This connection is not encrypted";
+            SecurityGlyph.ToolTip = "Not a Sure DNS site";
         }
     }
 
     private void UpdateFavoriteButton()
     {
         var tab = _activeTab;
-        var canFavorite = tab is { IsInternal: false } && UrlNavigator.IsWebUrl(tab.Url);
+        var canFavorite = tab is { IsInternal: false, HasError: false } && UrlNavigator.IsWebUrl(tab.Url);
         FavoriteButton.IsEnabled = canFavorite;
         var isFavorite = canFavorite && _services.Favorites.IsFavorite(tab!.Url);
         FavoriteButton.Content = isFavorite ? "\uE735" : "\uE734";
@@ -1320,8 +1337,12 @@ public partial class MainWindow : Window, IBrowserShell
         InternalHost.Visibility = Visibility.Collapsed;
         InternalHost.Content = null;
         _currentView = null;
+        var notFound = string.Equals(tab.ErrorText, UrlNavigator.NotFoundMessage, StringComparison.Ordinal);
+        ErrorTitle.Text = notFound ? UrlNavigator.NotFoundMessage : "This page can't be reached";
         ErrorUrlText.Text = Truncate(tab.ErrorUrl ?? tab.Url, 110);
-        ErrorDetail.Text = tab.ErrorText ?? "Something went wrong while loading this page.";
+        ErrorDetail.Text = notFound
+            ? "Sure Browser only opens sites hosted on Sure DNS. Open the menu, choose Site Hosting, claim a domain, and start hosting your site."
+            : tab.ErrorText ?? "Something went wrong while loading this page.";
         ErrorOverlay.Visibility = Visibility.Visible;
     }
 
@@ -1469,24 +1490,40 @@ public partial class MainWindow : Window, IBrowserShell
         }
         else
         {
-            var normalized = url.StartsWith("sure://", StringComparison.OrdinalIgnoreCase)
-                ? url
-                : UrlNavigator.NormalizeInput(url, _services.Settings.SearchEngine, IsSureHost);
-            var page = UrlNavigator.ParseInternal(normalized);
-            if (page != BrowserPage.None)
+            var normalized = UrlNavigator.NormalizeInput(url);
+            if (string.IsNullOrEmpty(normalized))
             {
-                tab = new BrowserTab { Page = page, Url = UrlNavigator.InternalUrl(page), Title = UrlNavigator.InternalTitle(page), NeedsLoad = false };
-            }
-            else
-            {
+                var raw = url.Trim();
                 tab = new BrowserTab
                 {
                     Page = BrowserPage.None,
-                    Url = normalized,
-                    Title = UrlNavigator.FriendlyHost(normalized),
-                    NeedsLoad = true,
-                    IsLoading = true,
+                    Url = raw,
+                    Title = UrlNavigator.NotFoundMessage,
+                    HasError = true,
+                    ErrorText = UrlNavigator.NotFoundMessage,
+                    ErrorUrl = raw,
+                    NeedsLoad = false,
+                    IsLoading = false,
                 };
+            }
+            else
+            {
+                var page = UrlNavigator.ParseInternal(normalized);
+                if (page != BrowserPage.None)
+                {
+                    tab = new BrowserTab { Page = page, Url = UrlNavigator.InternalUrl(page), Title = UrlNavigator.InternalTitle(page), NeedsLoad = false };
+                }
+                else
+                {
+                    tab = new BrowserTab
+                    {
+                        Page = BrowserPage.None,
+                        Url = normalized,
+                        Title = UrlNavigator.FriendlyHost(normalized),
+                        NeedsLoad = true,
+                        IsLoading = true,
+                    };
+                }
             }
         }
         _tabs.Add(tab);
@@ -1497,7 +1534,12 @@ public partial class MainWindow : Window, IBrowserShell
 
     public void NavigateActive(string input)
     {
-        var normalized = UrlNavigator.NormalizeInput(input, _services.Settings.SearchEngine, IsSureHost);
+        var normalized = UrlNavigator.NormalizeInput(input);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            ShowUrlNotFound(input);
+            return;
+        }
         var page = UrlNavigator.ParseInternal(normalized);
         if (page != BrowserPage.None)
         {
@@ -1596,12 +1638,56 @@ public partial class MainWindow : Window, IBrowserShell
     {
         var tab = _activeTab;
         if (tab is null || tab.IsInternal) return;
+        var normalized = UrlNavigator.NormalizeInput(tab.Url);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            ShowUrlNotFound(tab.Url);
+            return;
+        }
+        if (normalized.StartsWith("sure://", StringComparison.OrdinalIgnoreCase))
+        {
+            NavigateActive(normalized);
+            return;
+        }
         tab.HasError = false;
         tab.ErrorText = null;
         ErrorOverlay.Visibility = Visibility.Collapsed;
-        var url = string.IsNullOrWhiteSpace(tab.Url) || tab.Url.StartsWith("sure://", StringComparison.OrdinalIgnoreCase) ? "sure://newtab" : tab.Url;
-        if (url == "sure://newtab") { NavigateActive("sure://newtab"); return; }
-        _ = NavigateWebTabAsync(tab, url);
+        _ = NavigateWebTabAsync(tab, normalized);
+    }
+
+    private static bool IsNotFoundError(BrowserTab tab) =>
+        tab.HasError && tab.Page == BrowserPage.None &&
+        string.Equals(tab.ErrorText, UrlNavigator.NotFoundMessage, StringComparison.Ordinal);
+
+    /// <summary>Shows "Cannot find records for the URL" for an invalid address or a name with no Sure record.</summary>
+    private void ShowUrlNotFound(string input, BrowserTab? target = null)
+    {
+        var tab = target ?? _activeTab;
+        if (tab is null) return;
+        var raw = (input ?? "").Trim();
+        tab.Page = BrowserPage.None;
+        tab.Url = raw;
+        tab.Title = UrlNavigator.NotFoundMessage;
+        tab.HasError = true;
+        tab.ErrorText = UrlNavigator.NotFoundMessage;
+        tab.ErrorUrl = raw;
+        tab.IsLoading = false;
+        tab.IsSleeping = false;
+        tab.NeedsLoad = false;
+        tab.CanGoBack = false;
+        tab.CanGoForward = false;
+        tab.FaviconBase64 = null;
+        tab.FaviconImage = null;
+        try { tab.Web?.CoreWebView2?.Stop(); } catch { }
+        if (ReferenceEquals(tab, _activeTab))
+        {
+            _omniboxFocused = false;
+            OmniboxBorder.BorderBrush = (Brush)FindResource("InputBorderBrush");
+            ShowErrorOverlayOnly(tab);
+            UpdateChromeForActiveTab();
+        }
+        RefreshTabStrip();
+        MarkSessionDirty();
     }
 
     private void FocusOmnibox()
@@ -1621,9 +1707,9 @@ public partial class MainWindow : Window, IBrowserShell
     private void ToggleFavoriteForActiveTab()
     {
         var tab = _activeTab;
-        if (tab is null || tab.IsInternal || !UrlNavigator.IsWebUrl(tab.Url))
+        if (tab is null || tab.IsInternal || tab.HasError || !UrlNavigator.IsWebUrl(tab.Url))
         {
-            ShowToast("Open a web page first", "Favorites save web pages you visit.");
+            ShowToast("Open a Sure site first", "Favorites save Sure sites you visit.");
             return;
         }
         if (_services.Favorites.IsFavorite(tab.Url))
@@ -1654,7 +1740,7 @@ public partial class MainWindow : Window, IBrowserShell
                     state.Tabs.Add(new SessionTabState { Page = tab.Page, Url = tab.Url, Title = tab.Title });
                     if (ReferenceEquals(tab, _activeTab)) state.ActiveIndex = state.Tabs.Count - 1;
                 }
-                else if (UrlNavigator.IsWebUrl(tab.Url))
+                else if (!tab.HasError && UrlNavigator.IsWebUrl(tab.Url))
                 {
                     state.Tabs.Add(new SessionTabState { Page = BrowserPage.None, Url = tab.Url, Title = tab.Title });
                     if (ReferenceEquals(tab, _activeTab)) state.ActiveIndex = state.Tabs.Count - 1;

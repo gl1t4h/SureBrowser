@@ -73,14 +73,13 @@ internal static class Program
     {
         var dir = TempDir("store");
         var path = Path.Combine(dir, "settings.dat");
-        var settings = new BrowserSettings { Homepage = "https://example.com/private-homepage", SearchEngine = "Bing" };
+        var settings = new BrowserSettings { Homepage = "https://example.com/private-homepage" };
         SecureStore.Save(path, settings);
         var raw = File.ReadAllBytes(path);
         var rawText = Encoding.UTF8.GetString(raw);
         Assert(!rawText.Contains("private-homepage"), "Plaintext URL was found in the encrypted file.");
-        Assert(!rawText.Contains("Bing"), "Plaintext setting was found in the encrypted file.");
         var loaded = SecureStore.Load<BrowserSettings>(path);
-        Assert(loaded is not null && loaded.Homepage == settings.Homepage && loaded.SearchEngine == "Bing", "Encrypted settings did not load correctly.");
+        Assert(loaded is not null && loaded.Homepage == settings.Homepage, "Encrypted settings did not load correctly.");
         File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4 });
         Assert(SecureStore.Load<BrowserSettings>(path) is null, "Damaged encrypted file should load as null.");
         return Task.CompletedTask;
@@ -339,7 +338,7 @@ internal static class Program
             var unknown = await nodes[3].Node.FetchSiteAsync("nobody.sure", new SiteHttpRequest { Path = "/" }, CancellationToken.None);
             Assert(unknown.Status == 404, "Unknown domain should return 404.");
 
-            // Local proxy: .sure routing and ordinary HTTP forwarding + CONNECT.
+            // Local proxy: .sure routing works, and every outside site is blocked.
             var proxy = new LocalProxyServer(nodes[3].Node, remoteHosting);
             try
             {
@@ -355,10 +354,11 @@ internal static class Program
                 var proxiedBody = await proxied.Content.ReadAsStringAsync();
                 Assert(proxied.StatusCode == HttpStatusCode.OK && proxiedBody.Contains("Hello from Sure Site"), $"Proxied .sure fetch failed: {(int)proxied.StatusCode} {proxiedBody[..Math.Min(120, proxiedBody.Length)]}");
 
-                // Normal HTTP forward proxy against a local server.
+                // A local HTTP server stands in for a normal website. The proxy must never contact it.
                 var testServer = new TcpListener(IPAddress.Loopback, 0);
                 testServer.Start();
                 var testPort = ((IPEndPoint)testServer.LocalEndpoint).Port;
+                var testServerHits = 0;
                 var testServerCts = new CancellationTokenSource();
                 _ = Task.Run(async () =>
                 {
@@ -366,6 +366,7 @@ internal static class Program
                     {
                         TcpClient c;
                         try { c = await testServer.AcceptTcpClientAsync(testServerCts.Token); } catch { break; }
+                        Interlocked.Increment(ref testServerHits);
                         _ = Task.Run(async () =>
                         {
                             using (c)
@@ -382,22 +383,49 @@ internal static class Program
                         });
                     }
                 });
-                var fwd = await client.GetAsync($"http://127.0.0.1:{testPort}/hello");
-                Assert(fwd.StatusCode == HttpStatusCode.OK && await fwd.Content.ReadAsStringAsync() == "forwarded", "Normal HTTP forwarding through the local proxy failed.");
 
-                // CONNECT tunneling (as used for HTTPS) against the same local server.
+                // Loopback HTTP must be blocked. The outside server must get zero connections.
+                var blockedLocal = await client.GetAsync($"http://127.0.0.1:{testPort}/hello");
+                var blockedLocalBody = await blockedLocal.Content.ReadAsStringAsync();
+                Assert(blockedLocal.StatusCode == HttpStatusCode.OK && blockedLocalBody.Contains("Cannot find records for the URL"),
+                    $"Local proxy did not block an outside HTTP site: {(int)blockedLocal.StatusCode} {blockedLocalBody[..Math.Min(160, blockedLocalBody.Length)]}");
+
+                // A normal website address is blocked with the required message.
+                var blockedCom = await client.GetAsync("http://example.com/");
+                var blockedComBody = await blockedCom.Content.ReadAsStringAsync();
+                Assert(blockedCom.StatusCode == HttpStatusCode.OK && blockedComBody.Contains("Cannot find records for the URL"),
+                    $"Local proxy did not block example.com: {(int)blockedCom.StatusCode}");
+                var blockedUnclaimed = await client.GetAsync("http://unclaimed.sure/");
+                var blockedUnclaimedBody = await blockedUnclaimed.Content.ReadAsStringAsync();
+                Assert(blockedUnclaimed.StatusCode == HttpStatusCode.OK && blockedUnclaimedBody.Contains("Cannot find records for the URL"),
+                    $"Unclaimed .sure name did not show the not-found message: {(int)blockedUnclaimed.StatusCode} {blockedUnclaimedBody[..Math.Min(160, blockedUnclaimedBody.Length)]}");
+
+                // CONNECT (HTTPS) to an outside site is refused and makes no upstream connection.
                 using var raw = new TcpClient();
                 await raw.ConnectAsync(IPAddress.Loopback, proxy.Port);
                 using var ns = raw.GetStream();
                 await ns.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{testPort} HTTP/1.1\r\nHost: 127.0.0.1:{testPort}\r\n\r\n"));
-                var connectBuf = new byte[512];
-                var connectRead = await ns.ReadAsync(connectBuf);
-                var connectText = Encoding.ASCII.GetString(connectBuf, 0, connectRead);
-                Assert(connectText.StartsWith("HTTP/1.1 200"), "CONNECT was not established: " + connectText);
-                await ns.WriteAsync(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
-                var tunBuf = new byte[1024];
-                var tunRead = await ns.ReadAsync(tunBuf);
-                Assert(Encoding.ASCII.GetString(tunBuf, 0, tunRead).Contains("forwarded"), "CONNECT tunnel did not carry data.");
+                using var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var ms = new MemoryStream();
+                var buf2 = new byte[4096];
+                int n;
+                while ((n = await ns.ReadAsync(buf2, connectCts.Token)) > 0) ms.Write(buf2, 0, n);
+                var connectText = Encoding.UTF8.GetString(ms.ToArray());
+                Assert(connectText.StartsWith("HTTP/1.1 403") && connectText.Contains("Cannot find records for the URL"),
+                    "CONNECT to an outside site was not blocked: " + connectText[..Math.Min(200, connectText.Length)]);
+                Assert(Volatile.Read(ref testServerHits) == 0, "The proxy contacted an outside HTTP server.");
+
+                // CONNECT to a .sure name gets the http:// hint, never a tunnel.
+                using var rawSure = new TcpClient();
+                await rawSure.ConnectAsync(IPAddress.Loopback, proxy.Port);
+                using var nsSure = rawSure.GetStream();
+                await nsSure.WriteAsync(Encoding.ASCII.GetBytes("CONNECT coffee.sure:443 HTTP/1.1\r\nHost: coffee.sure:443\r\n\r\n"));
+                using var msSure = new MemoryStream();
+                while ((n = await nsSure.ReadAsync(buf2, connectCts.Token)) > 0) msSure.Write(buf2, 0, n);
+                var connectSureText = Encoding.UTF8.GetString(msSure.ToArray());
+                Assert(connectSureText.StartsWith("HTTP/1.1 502") && connectSureText.Contains("http://coffee.sure"),
+                    "CONNECT to a .sure name was not refused with the http hint: " + connectSureText[..Math.Min(200, connectSureText.Length)]);
+
                 testServerCts.Cancel();
                 testServer.Stop();
             }

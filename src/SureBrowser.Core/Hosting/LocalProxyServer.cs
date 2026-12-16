@@ -8,32 +8,13 @@ namespace SureBrowser.Core.Hosting;
 
 /// <summary>
 /// Loopback HTTP proxy used only by this browser. It routes Sure DNS names (all Domains.Tlds) through
-/// Sure DNS and encrypted volunteer relays when a signed record exists, forwards normal HTTP, and
-/// tunnels HTTPS untouched (CONNECT).
+/// Sure DNS and encrypted volunteer relays when a signed record exists. Every other host is blocked
+/// with the "Cannot find records for the URL" page. HTTPS tunnels (CONNECT) are always refused.
 /// It keeps no logs and never stores or displays addresses.
 /// </summary>
 public sealed class LocalProxyServer : IAsyncDisposable
 {
     private const int MaxBodyBytes = 8 * 1024 * 1024;
-
-    private static readonly HttpClient ForwardClient = new(new SocketsHttpHandler
-    {
-        UseProxy = false,
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        AutomaticDecompression = DecompressionMethods.None,
-        ConnectTimeout = TimeSpan.FromSeconds(12),
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(60),
-    };
-
-    private static readonly HashSet<string> ForwardRequestAllowList = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "User-Agent", "Accept", "Accept-Language", "Accept-Encoding", "Cookie", "Referer", "Origin",
-        "Content-Type", "Authorization", "Cache-Control", "Pragma", "If-None-Match", "If-Modified-Since", "Range",
-    };
 
     private static readonly HashSet<string> SureRequestHeaderAllowList = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -138,7 +119,7 @@ public sealed class LocalProxyServer : IAsyncDisposable
         }
         catch (InvalidOperationException)
         {
-            await WriteSimpleErrorAsync(stream, 413, "Payload Too Large", "The request body is too large.", false, ct).ConfigureAwait(false);
+            await WriteHtmlResponseAsync(stream, 413, "Payload Too Large", Pages.Error("The request body is too large."), false, ct).ConfigureAwait(false);
             return;
         }
 
@@ -158,156 +139,45 @@ public sealed class LocalProxyServer : IAsyncDisposable
                 uri = built;
         }
 
-        if (string.Equals(host, "sure", StringComparison.OrdinalIgnoreCase))
-        {
-            await HandleSureAsync(stream, method, target, uri, headers, body, "", ct).ConfigureAwait(false);
-            return;
-        }
         if (Domains.TryParseHost(host, out var domain) && await IsSureDomainAsync(domain, ct).ConfigureAwait(false))
         {
             await HandleSureAsync(stream, method, target, uri, headers, body, domain, ct).ConfigureAwait(false);
             return;
         }
 
-        if (uri is null)
-        {
-            await WriteSimpleErrorAsync(stream, 400, "Bad Request", "Sure Browser could not understand that address.", false, ct).ConfigureAwait(false);
-            return;
-        }
-        await HandleForwardHttpAsync(stream, method, uri, headers, body, ct).ConfigureAwait(false);
+        // Everything outside Sure DNS is blocked. Sure Browser has no normal web forwarding.
+        await WriteNotFoundAsync(stream, method == "HEAD", ct).ConfigureAwait(false);
     }
 
     private async Task HandleConnectAsync(NetworkStream clientStream, string target, CancellationToken ct)
     {
         var hostHeader = target;
-        var port = 443;
         if (Uri.TryCreate("http://" + target, UriKind.Absolute, out var parsed))
         {
             hostHeader = parsed.Host;
-            port = parsed.Port;
         }
         else
         {
             var idx = target.LastIndexOf(':');
-            if (idx > 0)
-            {
-                hostHeader = target[..idx];
-                int.TryParse(target[(idx + 1)..], out port);
-            }
+            if (idx > 0) hostHeader = target[..idx];
         }
 
         if (Domains.TryParseHost(StripBrackets(hostHeader), out var domain) &&
             (Domains.GetTld(domain) == Domains.Suffix || _node.Registry.GetLatest(domain) is not null))
         {
-            var page = Pages.Error($"Sure sites use an http:// address. Open http://{domain} instead.");
-            var bytes = Encoding.UTF8.GetBytes(page);
-            var header = $"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
-            await clientStream.WriteAsync(Encoding.ASCII.GetBytes(header), ct).ConfigureAwait(false);
-            await clientStream.WriteAsync(bytes, ct).ConfigureAwait(false);
+            await WriteHtmlResponseAsync(clientStream, 502, "Bad Gateway",
+                Pages.Error($"Sure sites use an http:// address. Open http://{domain} instead."), false, ct).ConfigureAwait(false);
             return;
         }
 
-        using var upstream = new TcpClient { NoDelay = true };
-        try
-        {
-            using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            connectTimeout.CancelAfter(TimeSpan.FromSeconds(12));
-            await upstream.ConnectAsync(hostHeader, port, connectTimeout.Token).ConfigureAwait(false);
-        }
-        catch
-        {
-            await WriteSimpleErrorAsync(clientStream, 502, "Bad Gateway", "The secure connection could not be opened.", false, ct).ConfigureAwait(false);
-            return;
-        }
-
-        await clientStream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), ct).ConfigureAwait(false);
-        await clientStream.FlushAsync(ct).ConfigureAwait(false);
-        using var upstreamStream = upstream.GetStream();
-        var a = clientStream.CopyToAsync(upstreamStream, ct);
-        var b = upstreamStream.CopyToAsync(clientStream, ct);
-        try { await Task.WhenAny(a, b).ConfigureAwait(false); } catch { }
-        try { upstream.Close(); } catch { }
-        try { await Task.WhenAll(a, b).WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(false); } catch { }
-    }
-
-    private async Task HandleForwardHttpAsync(NetworkStream clientStream, string method, Uri uri,
-        Dictionary<string, string> headers, byte[] body, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(new HttpMethod(method), uri);
-        if (body.Length > 0 || method is "POST" or "PUT" or "PATCH")
-            request.Content = new ByteArrayContent(body);
-
-        foreach (var kv in headers)
-        {
-            if (!ForwardRequestAllowList.Contains(kv.Key) || kv.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!request.Headers.TryAddWithoutValidation(kv.Key, kv.Value))
-                request.Content?.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
-        }
-        if (headers.TryGetValue("Content-Type", out var contentType) && request.Content is not null)
-            request.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
-
-        HttpResponseMessage response;
-        try
-        {
-            response = await ForwardClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
-        {
-            await WriteSimpleErrorAsync(clientStream, 504, "Gateway Timeout", "This page took too long to answer.", false, ct).ConfigureAwait(false);
-            return;
-        }
-
-        using (response)
-        {
-            var headOnly = method == "HEAD";
-            var contentLength = response.Content.Headers.ContentLength;
-            var useChunked = !headOnly && !contentLength.HasValue;
-            var sb = new StringBuilder();
-            sb.Append("HTTP/1.1 ").Append((int)response.StatusCode).Append(' ').Append(Reason((int)response.StatusCode)).Append("\r\n");
-            foreach (var header in response.Headers)
-            {
-                if (SiteLocalClient.IsHopByHop(header.Key) || header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
-                foreach (var value in header.Value) sb.Append(header.Key).Append(": ").Append(value).Append("\r\n");
-            }
-            foreach (var header in response.Content.Headers)
-            {
-                if (SiteLocalClient.IsHopByHop(header.Key) || header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
-                foreach (var value in header.Value) sb.Append(header.Key).Append(": ").Append(value).Append("\r\n");
-            }
-            if (contentLength.HasValue) sb.Append("Content-Length: ").Append(contentLength.Value).Append("\r\n");
-            else if (headOnly) sb.Append("Content-Length: 0\r\n");
-            if (useChunked) sb.Append("Transfer-Encoding: chunked\r\n");
-            sb.Append("Connection: close\r\n\r\n");
-            await clientStream.WriteAsync(Encoding.UTF8.GetBytes(sb.ToString()), ct).ConfigureAwait(false);
-
-            if (headOnly) return;
-            await using var responseStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            var buffer = new byte[81920];
-            if (useChunked)
-            {
-                while (true)
-                {
-                    var read = await responseStream.ReadAsync(buffer, ct).ConfigureAwait(false);
-                    if (read == 0) break;
-                    var prefix = Encoding.ASCII.GetBytes(read.ToString("x") + "\r\n");
-                    await clientStream.WriteAsync(prefix, ct).ConfigureAwait(false);
-                    await clientStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                    await clientStream.WriteAsync("\r\n"u8.ToArray(), ct).ConfigureAwait(false);
-                }
-                await clientStream.WriteAsync("0\r\n\r\n"u8.ToArray(), ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await responseStream.CopyToAsync(clientStream, ct).ConfigureAwait(false);
-            }
-            await clientStream.FlushAsync(ct).ConfigureAwait(false);
-        }
+        // Outside websites are never contacted. HTTPS tunnels to normal sites are refused with a non-2xx answer.
+        await WriteHtmlResponseAsync(clientStream, 403, "Forbidden", Pages.NotFoundPage(), false, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Returns true when a host belongs to Sure DNS. .sure names always do. For other allowed TLDs,
     /// a signed Sure record must exist: checked locally first, then with one short network lookup
-    /// (cached in memory). Real web domains without a Sure record go to the normal internet.
+    /// (cached in memory). Hosts without a Sure record are blocked, never sent to the normal web.
     /// </summary>
     private async Task<bool> IsSureDomainAsync(string domain, CancellationToken ct)
     {
@@ -345,7 +215,7 @@ public sealed class LocalProxyServer : IAsyncDisposable
     {
         if (string.IsNullOrEmpty(domain) || !Domains.TryNormalizeDomain(domain, out domain))
         {
-            await WriteSimpleErrorAsync(clientStream, 400, "Bad Request", "That is not a valid Sure address. Use a name with one of the Sure DNS TLDs.", method == "HEAD", ct).ConfigureAwait(false);
+            await WriteNotFoundAsync(clientStream, method == "HEAD", ct).ConfigureAwait(false);
             return;
         }
 
@@ -370,7 +240,26 @@ public sealed class LocalProxyServer : IAsyncDisposable
         try
         {
             var local = await _hosting.TryFetchLocalAsync(domain, request, ct).ConfigureAwait(false);
-            response = local ?? await _node.FetchSiteAsync(domain, request, ct).ConfigureAwait(false);
+            if (local is not null)
+            {
+                response = local;
+            }
+            else
+            {
+                var record = await _node.ResolveDomainAsync(domain, ct).ConfigureAwait(false);
+                if (record is null)
+                {
+                    await WriteNotFoundAsync(clientStream, method == "HEAD", ct).ConfigureAwait(false);
+                    return;
+                }
+                if (record.Site is null || record.Site.Gateways.Count == 0)
+                {
+                    await WriteHtmlResponseAsync(clientStream, 200, "OK",
+                        Pages.Offline(domain, "The owner is not hosting this site right now."), method == "HEAD", ct).ConfigureAwait(false);
+                    return;
+                }
+                response = await _node.FetchSiteAsync(domain, request, ct).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -394,7 +283,16 @@ public sealed class LocalProxyServer : IAsyncDisposable
         if (!response.Headers.ContainsKey("Content-Type"))
             response.Headers["Content-Type"] = "text/html; charset=utf-8";
 
-        await WriteRawResponseAsync(clientStream, response.Status, Reason(response.Status), response.Headers, responseBody, method == "HEAD", ct).ConfigureAwait(false);
+        var status = response.Status;
+        // WebView2 reports HTTP error statuses (4xx/5xx) as failed navigations with the built-in error
+        // page off, even when the body is a real page. Serve HTML error pages as 200 so the user sees the
+        // site 404 page, the offline page, or "Cannot find records for the URL" instead of an error overlay.
+        if (status >= 400 && method == "GET" && responseBody.Length > 0 &&
+            response.Headers.TryGetValue("Content-Type", out var contentType) &&
+            contentType.Contains("text/html", StringComparison.OrdinalIgnoreCase))
+            status = 200;
+
+        await WriteRawResponseAsync(clientStream, status, Reason(status), response.Headers, responseBody, method == "HEAD", ct).ConfigureAwait(false);
     }
 
     private static async Task WriteRawResponseAsync(NetworkStream stream, int status, string reason,
@@ -424,12 +322,17 @@ public sealed class LocalProxyServer : IAsyncDisposable
         await stream.FlushAsync(ct).ConfigureAwait(false);
     }
 
-    private static async Task WriteSimpleErrorAsync(NetworkStream stream, int status, string reason, string message, bool headOnly, CancellationToken ct)
+    private static async Task WriteHtmlResponseAsync(NetworkStream stream, int status, string reason, string html, bool headOnly, CancellationToken ct)
     {
-        var body = Encoding.UTF8.GetBytes(Pages.Error(message));
+        var body = Encoding.UTF8.GetBytes(html);
         var headers = new Dictionary<string, string> { ["Content-Type"] = "text/html; charset=utf-8" };
         await WriteRawResponseAsync(stream, status, reason, headers, body, headOnly, ct).ConfigureAwait(false);
     }
+
+    // Get/HEAD clients get 200 so the browser displays the message page (WebView2 hides non-2xx pages).
+    // CONNECT clients always get a non-2xx status so no tunnel can be established.
+    private static Task WriteNotFoundAsync(NetworkStream stream, bool headOnly, CancellationToken ct) =>
+        WriteHtmlResponseAsync(stream, 200, "OK", Pages.NotFoundPage(), headOnly, ct);
 
     private static async Task<string?> ReadHeaderAsync(Stream stream, CancellationToken ct)
     {

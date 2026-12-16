@@ -51,7 +51,6 @@ public partial class SettingsView : UserControl
         _loading = true;
         var s = _shell.Services.Settings;
         ThemeCombo.SelectedIndex = s.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
-        SearchCombo.SelectedIndex = s.SearchEngine switch { "Bing" => 1, "Google" => 2, "Brave" => 3, _ => 0 };
         HomepageBox.Text = s.Homepage;
         RestoreCheck.IsChecked = s.RestoreTabs;
         FavBarCheck.IsChecked = s.ShowFavoritesBar;
@@ -197,13 +196,6 @@ public partial class SettingsView : UserControl
         _shell.Services.UpdateSettings(s => s.Theme = theme);
     }
 
-    private void SearchCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading) return;
-        var engine = SearchCombo.SelectedIndex switch { 1 => "Bing", 2 => "Google", 3 => "Brave", _ => "DuckDuckGo" };
-        _shell.Services.UpdateSettings(s => s.SearchEngine = engine);
-    }
-
     private void ApplyHomepage()
     {
         if (_loading) return;
@@ -339,11 +331,6 @@ public partial class SettingsView : UserControl
             _installingUpdate = false;
             RefreshUpdateState();
         }
-    }
-
-    private void OpenGitHub_Click(object sender, RoutedEventArgs e)
-    {
-        try { Process.Start(new ProcessStartInfo(AppServices.UpdateRepositoryUrl) { UseShellExecute = true }); } catch { }
     }
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)

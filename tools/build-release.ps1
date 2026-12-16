@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$version = "1.0.0"
+$version = "1.1.0"
 $publishDir = Join-Path $root "publish\win-x64"
 $artifactDir = Join-Path $root "artifacts"
 $msiPath = Join-Path $artifactDir "SureBrowser-$version-x64.msi"

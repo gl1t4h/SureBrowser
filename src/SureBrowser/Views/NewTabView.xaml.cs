@@ -23,7 +23,13 @@ public partial class NewTabView : UserControl
         _timer.Tick += (_, _) => RefreshStatus();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        SearchBox.GotKeyboardFocus += (_, _) => SearchBox.SelectAll();
+        AddressBox.GotKeyboardFocus += (_, _) => AddressBox.SelectAll();
+        AddressBox.TextChanged += (_, _) => UpdateAddressPlaceholder();
+    }
+
+    private void UpdateAddressPlaceholder()
+    {
+        AddressPlaceholder.Visibility = AddressBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -93,9 +99,6 @@ public partial class NewTabView : UserControl
             tiles.Add((string.IsNullOrWhiteSpace(fav.Title) ? UrlNavigator.FriendlyHost(fav.Url) : fav.Title, fav.Url, false, fav.FaviconBase64, "\uE774"));
 
         tiles.Add(("Site Hosting", "sure://hosting", true, null, "\uE774"));
-        if (tiles.Count < 5) tiles.Add(("GitHub", "https://github.com", false, null, "\uE8E5"));
-        if (tiles.Count < 5) tiles.Add(("Wikipedia", "https://www.wikipedia.org", false, null, "\uE774"));
-        if (tiles.Count < 5) tiles.Add(("DuckDuckGo", "https://duckduckgo.com", false, null, "\uE721"));
 
         foreach (var tile in tiles.Take(6))
         {
@@ -150,23 +153,23 @@ public partial class NewTabView : UserControl
         }
     }
 
-    private void RunSearch()
+    private void OpenAddress()
     {
-        var text = SearchBox.Text.Trim();
+        var text = AddressBox.Text.Trim();
         if (text.Length == 0) return;
         _shell.NavigateActive(text);
     }
 
-    private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+    private void AddressBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
         {
-            RunSearch();
+            OpenAddress();
             e.Handled = true;
         }
     }
 
-    private void SearchButton_Click(object sender, RoutedEventArgs e) => RunSearch();
+    private void OpenButton_Click(object sender, RoutedEventArgs e) => OpenAddress();
 
     private async void VolunteerToggleButton_Click(object sender, RoutedEventArgs e)
     {

@@ -1,22 +1,16 @@
-using System.Text.RegularExpressions;
+using SureBrowser.Core.Dns;
 
 namespace SureBrowser;
 
 public static class UrlNavigator
 {
-    public static string SearchUrl(string engine, string query)
-    {
-        var template = engine switch
-        {
-            "Bing" => "https://www.bing.com/search?q=",
-            "Google" => "https://www.google.com/search?q=",
-            "Brave" => "https://search.brave.com/search?q=",
-            _ => "https://duckduckgo.com/?q=",
-        };
-        return template + Uri.EscapeDataString(query);
-    }
+    public const string NotFoundMessage = Pages.NotFound;
 
-    public static string NormalizeInput(string raw, string searchEngine, Func<string, bool>? isSureHost = null)
+    /// <summary>
+    /// Turns address bar input into a Sure Browser address. Returns an empty string when the input
+    /// is not a URL or does not use a Sure DNS top-level domain. Sure Browser never searches the web.
+    /// </summary>
+    public static string NormalizeInput(string raw)
     {
         var text = (raw ?? "").Trim();
         if (text.Length == 0) return "sure://newtab";
@@ -33,37 +27,31 @@ public static class UrlNavigator
                 "favorites" => "sure://favorites",
                 "downloads" => "sure://downloads",
                 "performance" or "memory" => "sure://performance",
-                _ => "sure://newtab",
+                _ => "",
             };
         }
 
         if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            if (Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
-                (uri.Host.EndsWith(".sure", StringComparison.OrdinalIgnoreCase) || (isSureHost?.Invoke(uri.Host) ?? false)))
-                return "http://" + text[(text.IndexOf("://", StringComparison.Ordinal) + 3)..];
-            return text;
+            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)) return "";
+            if (!string.IsNullOrEmpty(uri.UserInfo)) return "";
+            if (!Domains.TryParseHost(uri.Host, out _)) return "";
+            // Sure sites are http inside the encrypted overlay. Never open https or a normal web host.
+            return "http://" + text[(text.IndexOf("://", StringComparison.Ordinal) + 3)..];
         }
 
-        if (text.Any(char.IsWhiteSpace)) return SearchUrl(searchEngine, text);
+        if (text.Contains("://", StringComparison.Ordinal) || text.Any(char.IsWhiteSpace)) return "";
 
-        var slash = text.IndexOf('/');
-        var hostPart = slash >= 0 ? text[..slash] : text;
-        var hostLower = hostPart.ToLowerInvariant();
-        if (hostLower.EndsWith(".sure", StringComparison.OrdinalIgnoreCase) || string.Equals(hostLower, "sure", StringComparison.OrdinalIgnoreCase) ||
-            (isSureHost is not null && isSureHost(hostPart)))
-            return "http://" + text;
-
-        if (hostLower.StartsWith("localhost", StringComparison.Ordinal) ||
-            hostLower.StartsWith("127.0.0.1", StringComparison.Ordinal) ||
-            hostLower.StartsWith("[::1]", StringComparison.Ordinal) ||
-            Regex.IsMatch(hostLower, @"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$"))
-            return "http://" + text;
-
-        if (hostPart.Contains('.') && !hostPart.EndsWith('.'))
-            return "https://" + text;
-
-        return SearchUrl(searchEngine, text);
+        var cut = text.Length;
+        foreach (var separator in new[] { '/', '?', '#' })
+        {
+            var index = text.IndexOf(separator);
+            if (index >= 0 && index < cut) cut = index;
+        }
+        var hostPart = text[..cut];
+        if (hostPart.Contains('@')) return "";
+        if (!Domains.TryParseHost(hostPart, out _)) return "";
+        return "http://" + text;
     }
 
     public static BrowserPage ParseInternal(string url)

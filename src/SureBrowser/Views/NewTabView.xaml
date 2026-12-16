@@ -68,9 +68,12 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="17" Foreground="{DynamicResource TextSecondaryBrush}" Margin="20,0,10,0" VerticalAlignment="Center" />
-                        <TextBox x:Name="SearchBox" Grid.Column="1" Style="{StaticResource OmniboxTextBox}" FontSize="15" KeyDown="SearchBox_KeyDown" />
-                        <Button Grid.Column="2" Style="{StaticResource AccentButton}" Width="38" Height="38" Padding="0" Margin="0,0,7,0" Click="SearchButton_Click" ToolTip="Search">
+                        <TextBlock Grid.Column="0" Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="17" Foreground="{DynamicResource TextSecondaryBrush}" Margin="20,0,10,0" VerticalAlignment="Center" />
+                        <Grid Grid.Column="1">
+                            <TextBox x:Name="AddressBox" Style="{StaticResource OmniboxTextBox}" FontSize="15" KeyDown="AddressBox_KeyDown" />
+                            <TextBlock x:Name="AddressPlaceholder" Text="Open a Sure site — for example name.sure" FontSize="15" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" IsHitTestVisible="False" Margin="2,0,0,0" />
+                        </Grid>
+                        <Button Grid.Column="2" Style="{StaticResource AccentButton}" Width="38" Height="38" Padding="0" Margin="0,0,7,0" Click="OpenButton_Click" ToolTip="Open site">
                             <TextBlock Text="&#xE72A;" FontFamily="{StaticResource IconFont}" FontSize="13" />
                         </Button>
                     </Grid>
@@ -168,7 +171,7 @@
                 </Grid>
 
                 <TextBlock HorizontalAlignment="Center" Margin="0,26,0,0" FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}"
-                           Text="Sure-hosted sites open with http:// (for example http://name.sure). Normal websites use HTTPS." />
+                           Text="Sure Browser only opens sites hosted on Sure DNS. It does not search the web." />
             </StackPanel>
         </ScrollViewer>
     </Grid>
