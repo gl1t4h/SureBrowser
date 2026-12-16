@@ -29,6 +29,9 @@ internal static class Program
         var mode = args.Length > 0 ? args[0] : "--blocked";
         var timeoutSeconds = args.Length > 1 && int.TryParse(args[1], out var parsed) ? parsed : 40;
         var dataDir = Path.Combine(Path.GetTempPath(), "SureBrowserUiSmoke", Guid.NewGuid().ToString("N")[..10]);
+        // A fresh label per run, so an earlier smoke run's record on the live network cannot collide.
+        var localLabel = "uism" + Guid.NewGuid().ToString("N")[..6];
+        var localDomain = localLabel + ".xyz";
         Environment.SetEnvironmentVariable("SUREBROWSER_DATA_DIR", dataDir);
 
         var app = new App();
@@ -57,7 +60,7 @@ internal static class Program
         {
             try
             {
-                var claim = await services.Hosting.ClaimDomainAsync("uismoke", ".xyz");
+                var claim = await services.Hosting.ClaimDomainAsync(localLabel, ".xyz");
                 if (!claim.Success || claim.Site is null) throw new Exception("claim failed: " + claim.Message);
                 var siteDir = Path.Combine(dataDir, "site");
                 Directory.CreateDirectory(siteDir);
@@ -74,7 +77,7 @@ internal static class Program
                 if (!update.Success) throw new Exception("update failed: " + update.Message);
                 var start = await services.Hosting.StartSiteAsync(claim.Site.Id);
                 if (!start.Success) throw new Exception("start failed: " + start.Message);
-                window.OpenNewTab("http://uismoke.xyz/");
+                window.OpenNewTab("http://" + localDomain + "/");
             }
             catch (Exception ex)
             {
@@ -133,14 +136,14 @@ internal static class Program
             {
                 var entry = entries.FirstOrDefault(e =>
                     Uri.TryCreate(e.Url, UriKind.Absolute, out var u) &&
-                    string.Equals(u.Host, "uismoke.xyz", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(u.Host, localDomain, StringComparison.OrdinalIgnoreCase) &&
                     (u.AbsolutePath == "/" || u.AbsolutePath.Length == 0));
                 if (entry is not null && summary.WebLoaded >= 1)
                 {
                     firstDetail = $"site title=[{window.Title}] loaded={summary.WebLoaded} historyUrl=[{entry.Url}] historyTitle=[{entry.Title}]";
                     step = 1;
                     stepAt = DateTime.UtcNow;
-                    window.OpenNewTab("http://uismoke.xyz/nav-away.html");
+                    window.OpenNewTab("http://" + localDomain + "/nav-away.html");
                     return;
                 }
             }
@@ -161,7 +164,7 @@ internal static class Program
                     }
                     step = 2;
                     stepAt = DateTime.UtcNow;
-                    window.OpenNewTab("http://uismoke.xyz/missing.html");
+                    window.OpenNewTab("http://" + localDomain + "/missing.html");
                     return;
                 }
             }
