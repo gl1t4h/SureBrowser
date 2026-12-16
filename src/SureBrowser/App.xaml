@@ -154,13 +154,14 @@
                 <Setter Property="Padding" Value="10,7" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
                 <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TextBox">
                             <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
-                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                                <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Stretch" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" />
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsKeyboardFocused" Value="True">
@@ -189,7 +190,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TextBox">
-                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Stretch" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" />
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -256,7 +257,7 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="ComboBoxItem">
                             <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                                <ContentPresenter />
+                                <ContentPresenter TextElement.Foreground="{DynamicResource TextBrush}" />
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsHighlighted" Value="True">
@@ -292,7 +293,7 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="30" />
                                                     </Grid.ColumnDefinitions>
-                                                    <ContentPresenter Grid.Column="0" Margin="11,0,4,0" VerticalAlignment="Center" Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}" ContentTemplate="{Binding SelectionBoxItemTemplate, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}" />
+                                                    <ContentPresenter Grid.Column="0" Margin="11,0,4,0" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource TextBrush}" Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}" ContentTemplate="{Binding SelectionBoxItemTemplate, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}" />
                                                     <TextBlock Grid.Column="1" Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" />
                                                 </Grid>
                                             </Border>

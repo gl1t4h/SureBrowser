@@ -2,6 +2,8 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using SureBrowser.Core.App;
 
@@ -9,7 +11,7 @@ namespace SureBrowser.UiSmoke;
 
 /// <summary>
 /// Starts the real App (normal startup) and checks the browser with WebView2.
-/// Modes: --blocked (default), --local-tld [timeout], --update-check.
+/// Modes: --blocked (default), --local-tld [timeout], --ui-check, --update-check.
 /// Uses a temporary data folder and private WebView2 profile.
 /// </summary>
 internal static class Program
@@ -21,6 +23,8 @@ internal static class Program
     {
         if (args.Length > 0 && args[0] == "--update-check")
             return CheckUpdatesFromGitHub().GetAwaiter().GetResult();
+        if (args.Length > 0 && args[0] == "--ui-check")
+            return RunUiCheck();
 
         var mode = args.Length > 0 ? args[0] : "--blocked";
         var timeoutSeconds = args.Length > 1 && int.TryParse(args[1], out var parsed) ? parsed : 40;
@@ -327,6 +331,169 @@ internal static class Program
         if (string.IsNullOrEmpty(detail)) detail = $"app exited with code {exitCode} before the check finished";
         Console.WriteLine((ok ? "PASS " : "FAIL ") + detail);
         return ok ? 0 : 2;
+    }
+
+    /// <summary>Checks UI regressions in dark mode: clipped/scrolling text boxes, dark drop-down text, homepage widget.</summary>
+    private static int RunUiCheck()
+    {
+        var dataDir = Path.Combine(Path.GetTempPath(), "SureBrowserUiCheck", Guid.NewGuid().ToString("N")[..8]);
+        Environment.SetEnvironmentVariable("SUREBROWSER_DATA_DIR", dataDir);
+        var app = new App();
+        app.InitializeComponent();
+        var ok = false;
+        var detail = "";
+        var metrics = "";
+        var phase = 0;
+        var since = DateTime.UtcNow;
+        var finished = false;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+
+        void Finish(MainWindow window)
+        {
+            finished = true;
+            timer.Stop();
+            try { window.Close(); } catch { }
+        }
+
+        void Fail(MainWindow window, string message)
+        {
+            detail = message;
+            Finish(window);
+        }
+
+        timer.Tick += (_, _) =>
+        {
+            if (finished) return;
+            try
+            {
+                if (app.MainWindow is not MainWindow window) return;
+                var root = (FrameworkElement)window.Content;
+                if (phase == 0)
+                {
+                    if ((DateTime.UtcNow - since).TotalSeconds < 3) return;
+                    window.Services.UpdateSettings(s => s.Theme = "Dark");
+                    phase = 1;
+                    since = DateTime.UtcNow;
+                    return;
+                }
+                if (phase == 1)
+                {
+                    if ((DateTime.UtcNow - since).TotalMilliseconds < 800) return;
+                    window.UpdateLayout();
+                    if (FindDescendants<FrameworkElement>(root).Any(e => e.Name == "VolunteerToggleButton"))
+                    {
+                        Fail(window, "homepage still has the volunteer DNS opt-out widget");
+                        return;
+                    }
+                    window.OpenNewTab("sure://hosting");
+                    phase = 2;
+                    since = DateTime.UtcNow;
+                    return;
+                }
+                if (phase == 2)
+                {
+                    if ((DateTime.UtcNow - since).TotalMilliseconds < 900) return;
+                    window.UpdateLayout();
+                    var all = FindDescendants<FrameworkElement>(root);
+                    var domain = all.OfType<TextBox>().FirstOrDefault(t => t.Name == "DomainBox");
+                    var combo = all.OfType<ComboBox>().FirstOrDefault(c => c.Name == "TldCombo");
+                    var omnibox = all.OfType<TextBox>().FirstOrDefault(t => t.Name == "Omnibox");
+                    if (domain is null || combo is null || omnibox is null)
+                    {
+                        Fail(window, "hosting controls not found");
+                        return;
+                    }
+
+                    domain.Focus();
+                    domain.Text = "pvvvv";
+                    window.UpdateLayout();
+                    var domainHost = (ScrollViewer)domain.Template.FindName("PART_ContentHost", domain);
+                    if (domainHost.ScrollableHeight > 0.1 || domainHost.ViewportHeight < 15 || domainHost.ActualHeight < 30)
+                    {
+                        Fail(window, $"domain text box can scroll or clip: hostH={domainHost.ActualHeight:F1} viewport={domainHost.ViewportHeight:F1} extent={domainHost.ExtentHeight:F1} scrollableH={domainHost.ScrollableHeight:F1}");
+                        return;
+                    }
+
+                    omnibox.Text = "my-sure-site.sure/some/long/path/that/scrolls";
+                    window.UpdateLayout();
+                    var omniboxHost = (ScrollViewer)omnibox.Template.FindName("PART_ContentHost", omnibox);
+                    if (omniboxHost.ScrollableHeight > 0.1 || omniboxHost.ViewportHeight < 20)
+                    {
+                        Fail(window, $"omnibox can scroll vertically: hostH={omniboxHost.ActualHeight:F1} viewport={omniboxHost.ViewportHeight:F1} scrollableH={omniboxHost.ScrollableHeight:F1}");
+                        return;
+                    }
+
+                    var selectedText = FindDescendants<TextBlock>(combo).FirstOrDefault(t => t.Text == ".sure");
+                    if (selectedText?.Foreground is not SolidColorBrush selectedBrush || Luminance(selectedBrush.Color) < 170)
+                    {
+                        Fail(window, "selected .sure text is too dark for dark mode: " + (selectedText?.Foreground?.ToString() ?? "none"));
+                        return;
+                    }
+
+                    metrics = $"domain viewport={domainHost.ViewportHeight:F0}/{domainHost.ActualHeight:F0} scrollH={domainHost.ScrollableHeight:F0}; omnibox viewport={omniboxHost.ViewportHeight:F0}/{omniboxHost.ActualHeight:F0} scrollH={omniboxHost.ScrollableHeight:F0}; combo color={selectedBrush.Color}";
+                    combo.IsDropDownOpen = true;
+                    phase = 3;
+                    since = DateTime.UtcNow;
+                    return;
+                }
+                if (phase == 3)
+                {
+                    if ((DateTime.UtcNow - since).TotalMilliseconds < 500) return;
+                    var combo = FindDescendants<ComboBox>(root).FirstOrDefault(c => c.Name == "TldCombo");
+                    if (combo is null)
+                    {
+                        Fail(window, "combo missing");
+                        return;
+                    }
+                    var item = combo.ItemContainerGenerator.ContainerFromIndex(3) as ComboBoxItem;
+                    if (item is null)
+                    {
+                        Fail(window, "dropdown item not generated");
+                        return;
+                    }
+                    var itemText = FindDescendants<TextBlock>(item).FirstOrDefault();
+                    var itemBrush = (itemText?.Foreground ?? item.Foreground) as SolidColorBrush;
+                    if (itemBrush is null || Luminance(itemBrush.Color) < 170)
+                    {
+                        Fail(window, "dropdown item text is too dark for dark mode: " + (itemBrush?.Color.ToString() ?? "none"));
+                        return;
+                    }
+                    combo.IsDropDownOpen = false;
+                    ok = true;
+                    detail = $"homepage widget gone; text boxes do not scroll vertically; .sure text and dropdown items are light; {metrics}";
+                    Finish(window);
+                }
+            }
+            catch (Exception ex)
+            {
+                detail = "EXCEPTION " + ex.GetType().Name + ": " + ex.Message;
+                finished = true;
+                timer.Stop();
+                try { app.MainWindow?.Close(); } catch { }
+            }
+        };
+        timer.Start();
+        var exitCode = app.Run();
+        timer.Stop();
+        try { if (Directory.Exists(dataDir)) Directory.Delete(dataDir, recursive: true); } catch { }
+        if (string.IsNullOrEmpty(detail)) detail = $"app exited with code {exitCode} before the check finished";
+        Console.WriteLine((ok ? "PASS " : "FAIL ") + detail);
+        return ok ? 0 : 2;
+    }
+
+    private static double Luminance(Color c) => 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B;
+
+    private static List<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        var list = new List<T>();
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed) list.Add(typed);
+            list.AddRange(FindDescendants<T>(child));
+        }
+        return list;
     }
 
     private static async Task<int> CheckUpdatesFromGitHub()

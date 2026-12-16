@@ -9,7 +9,7 @@ namespace SureBrowser;
 /// <summary>Owns all local services for one browser run.</summary>
 public sealed class AppServices : IAsyncDisposable
 {
-    public const string AppVersion = "1.1.0";
+    public const string AppVersion = "1.1.1";
     public const string UpdateRepositoryUrl = "https://github.com/gl1t4h/SureBrowser";
 
     public string DataDir { get; }

@@ -7,7 +7,7 @@ Sure Browser does **not** open normal websites that work in Edge or Chrome, and 
 It is **not** built with Electron. The browser shell is a native C# / .NET 9 WPF app, and web pages render in the Microsoft Edge WebView2 engine that is already part of Windows.
 
 - Repository: <https://github.com/gl1t4h/SureBrowser>
-- Release installer: see the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest) (`SureBrowser-1.1.0-x64.msi` + `SHA256SUMS.txt`)
+- Release installer: see the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest) (`SureBrowser-1.1.1-x64.msi` + `SHA256SUMS.txt`)
 
 ## Features
 
@@ -24,7 +24,7 @@ It is **not** built with Electron. The browser shell is a native C# / .NET 9 WPF
 - **Encrypted local data**: settings, history, favorites, download list, open tabs, identity keys, the Sure DNS registry copy, and hosting configuration are stored in `%LocalAppData%\SureBrowser\data` and locked with Windows DPAPI for your Windows account. WebView2 profile data stays in a temporary folder and is removed on exit.
 - **No IP addresses shown**: the UI shows counts only. No IP addresses are shown in the app, in domain records, or in logs.
 - **Volunteer DNS network (opt-out)**:
-  - Every open browser helps run the network by default. You can turn it off at any time in Settings or from the New tab status card.
+  - Every open browser helps run the network by default. You can turn it off at any time in Settings.
   - Each node runs a mutual-TLS (TLS 1.3 / 1.2 with self-signed node certificates; Node ID = certificate fingerprint) listener on port 43811 or the next free port.
   - Peers are found through a public BitTorrent DHT swarm (only a random DHT ID and the peer port are announced), LAN UDP broadcast, and best-effort UPnP port mapping.
   - DNS lookups and site fetches use ECDH P-256 + AES-256-GCM ECIES onion routing (up to 3 hops). Relays and gateways cannot read the request or see the visitor's IP address in the payload.
@@ -38,7 +38,7 @@ It is **not** built with Electron. The browser shell is a native C# / .NET 9 WPF
 
 ## Install
 
-1. Download `SureBrowser-1.1.0-x64.msi` from the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest).
+1. Download `SureBrowser-1.1.1-x64.msi` from the [latest release](https://github.com/gl1t4h/SureBrowser/releases/latest).
 2. Run the MSI. It installs for the current user only, so it does not need administrator rights. Files go to `%LocalAppData%\Programs\SureBrowser`, with Start Menu and Desktop shortcuts.
 3. Sure Browser uses the Microsoft Edge WebView2 Runtime. It is already installed on current Windows 10 and Windows 11 PCs. If it is missing, install the Evergreen WebView2 Runtime from Microsoft.
 
@@ -80,12 +80,13 @@ dotnet build SureBrowser.sln
 # Core self-tests (crypto, DPAPI, registry chains, TLD rules, 4-node network, .xyz proxy hosting, command hosting, updates)
 dotnet run --project tests/SureBrowser.SelfTest/SureBrowser.SelfTest.csproj
 
-# UI smoke tests (blocked outside/invalid URLs, hosted uismoke.xyz site, live GitHub update check)
+# UI smoke tests (blocked URLs, hosted uismoke.xyz site, dark-theme text boxes and drop-downs, update check)
 dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --blocked 40
 dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --local-tld 30
+dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --ui-check
 dotnet run --project tests/SureBrowser.UiSmoke/SureBrowser.UiSmoke.csproj -- --update-check
 
-# Publish self-contained win-x64 app and build the MSI (artifacts/SureBrowser-1.1.0-x64.msi + SHA256SUMS.txt)
+# Publish self-contained win-x64 app and build the MSI (artifacts/SureBrowser-1.1.1-x64.msi + SHA256SUMS.txt)
 powershell -ExecutionPolicy Bypass -File tools/build-release.ps1
 ```
 

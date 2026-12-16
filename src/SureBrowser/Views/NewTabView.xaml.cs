@@ -5,7 +5,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using SureBrowser.Core.App;
 
 namespace SureBrowser.Views;
 
@@ -13,7 +12,6 @@ public partial class NewTabView : UserControl
 {
     private readonly IBrowserShell _shell;
     private readonly DispatcherTimer _timer;
-    private bool _switchingVolunteer;
 
     public NewTabView(IBrowserShell shell)
     {
@@ -61,29 +59,6 @@ public partial class NewTabView : UserControl
             _ => "Good evening",
         };
         DateText.Text = now.ToString("dddd, MMMM d");
-
-        var services = _shell.Services;
-        var stats = services.Node.GetStats();
-        var enabled = services.Settings.VolunteerDnsEnabled;
-        var running = enabled && stats.Running;
-
-        VolunteerDot.Fill = (Brush)FindResource(running ? "SuccessBrush" : "TextTertiaryBrush");
-        VolunteerState.Text = running ? "Active" : enabled ? "Starting…" : "Off";
-        VolunteerState.Foreground = (Brush)FindResource(running ? "SuccessBrush" : "TextSecondaryBrush");
-        VolunteerToggleButton.Content = enabled ? "Turn off" : "Turn on";
-        if (running)
-        {
-            var peers = stats.PeerCount == 1 ? "1 peer" : $"{stats.PeerCount} peers";
-            VolunteerStats.Text = $"Helping {peers} · {stats.DnsAnswersServed} DNS answers served · {stats.RelayedRequests} requests relayed";
-        }
-        else if (enabled)
-        {
-            VolunteerStats.Text = "Opening the volunteer DNS node…";
-        }
-        else
-        {
-            VolunteerStats.Text = "Not hosting. You opted out, so this PC does no volunteer DNS work.";
-        }
 
         var (total, loaded, sleeping) = _shell.GetTabSummary();
         TabSummaryText.Text = $"{total} tab{(total == 1 ? "" : "s")} open · {sleeping} sleeping · {loaded} page{(loaded == 1 ? "" : "s")} in memory";
@@ -170,24 +145,6 @@ public partial class NewTabView : UserControl
     }
 
     private void OpenButton_Click(object sender, RoutedEventArgs e) => OpenAddress();
-
-    private async void VolunteerToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_switchingVolunteer) return;
-        _switchingVolunteer = true;
-        VolunteerToggleButton.IsEnabled = false;
-        try
-        {
-            var next = !_shell.Services.Settings.VolunteerDnsEnabled;
-            await _shell.Services.SetVolunteerDnsAsync(next);
-            RefreshStatus();
-        }
-        finally
-        {
-            _switchingVolunteer = false;
-            VolunteerToggleButton.IsEnabled = true;
-        }
-    }
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => _shell.OpenInternal(BrowserPage.Settings);
 

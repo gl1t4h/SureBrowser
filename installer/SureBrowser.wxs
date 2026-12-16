@@ -2,12 +2,12 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Sure Browser"
            Manufacturer="Sure Browser"
-           Version="1.1.0"
+           Version="1.1.1"
            UpgradeCode="7E2B0D0C-5B7F-4D5E-9A31-6C2F3B8D4A11"
            Scope="perUser"
            Language="1033"
            Compressed="yes">
-    <SummaryInformation Description="Sure Browser 1.1.0 installer" />
+    <SummaryInformation Description="Sure Browser 1.1.1 installer" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of Sure Browser is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
