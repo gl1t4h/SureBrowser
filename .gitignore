@@ -22,8 +22,5 @@ TestResults/
 *.log
 .freebuff/
 
-# Local admin keys and data (never commit)
-Admin/admin-keys.dat
-Admin/data/
-Admin/bin/
-Admin/obj/
+# Local admin tools, keys, and data stay on this PC only
+Admin/
