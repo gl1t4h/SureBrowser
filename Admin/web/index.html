@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sure Admin</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">S</div>
+      <div>
+        <h1>Sure Admin</h1>
+        <p>Private local control panel for Sure accounts and domains</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="mode" class="pill">Connecting…</span>
+      <button id="refresh" class="btn secondary">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stats-grid" id="stats"></section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Users</h2>
+          <p>All accounts stored on Sure relays. Passwords are decrypted locally with the admin key.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Username</th>
+              <th>Password</th>
+              <th>Status</th>
+              <th>Created</th>
+              <th class="actions-col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="users-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Claimed domains</h2>
+          <p>Revoking a domain unclaims it so anyone can claim it again. Banning a domain blocks it forever.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Owner</th>
+              <th>Status</th>
+              <th>Updated</th>
+              <th class="actions-col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="domains-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Recent admin actions</h2>
+          <p>Signed with the admin key and synced to Sure relays.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>When</th><th>Action</th><th>Target</th></tr>
+          </thead>
+          <tbody id="moderation-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

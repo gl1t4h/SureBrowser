@@ -22,6 +22,7 @@ public static class UrlNavigator
             {
                 "newtab" or "new-tab" or "home" or "" => "sure://newtab",
                 "hosting" or "sites" or "site-hosting" => "sure://hosting",
+                "account" or "login" or "signin" or "signup" or "myaccount" => "sure://account",
                 "settings" or "about" or "updates" => "sure://settings",
                 "history" => "sure://history",
                 "favorites" => "sure://favorites",
@@ -61,6 +62,7 @@ public static class UrlNavigator
         {
             "newtab" or "new-tab" or "home" or "" => BrowserPage.NewTab,
             "hosting" or "sites" or "site-hosting" => BrowserPage.Hosting,
+            "account" or "login" or "signin" or "signup" or "myaccount" => BrowserPage.Account,
             "settings" or "about" or "updates" => BrowserPage.Settings,
             "history" => BrowserPage.History,
             "favorites" => BrowserPage.Favorites,
@@ -74,6 +76,7 @@ public static class UrlNavigator
     {
         BrowserPage.NewTab => "sure://newtab",
         BrowserPage.Hosting => "sure://hosting",
+        BrowserPage.Account => "sure://account",
         BrowserPage.Settings => "sure://settings",
         BrowserPage.History => "sure://history",
         BrowserPage.Favorites => "sure://favorites",
@@ -86,6 +89,7 @@ public static class UrlNavigator
     {
         BrowserPage.NewTab => "New tab",
         BrowserPage.Hosting => "Site Hosting",
+        BrowserPage.Account => "Account",
         BrowserPage.Settings => "Settings",
         BrowserPage.History => "History",
         BrowserPage.Favorites => "Favorites",

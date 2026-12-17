@@ -51,6 +51,7 @@ public partial class HostingView : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _shell.Services.Hosting.SitesChanged += OnSitesChanged;
+        _shell.Services.Accounts.Changed += OnAccountsChanged;
         RebuildSites();
         _timer.Start();
     }
@@ -58,7 +59,14 @@ public partial class HostingView : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _shell.Services.Hosting.SitesChanged -= OnSitesChanged;
+        _shell.Services.Accounts.Changed -= OnAccountsChanged;
         _timer.Stop();
+    }
+
+    private void OnAccountsChanged()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(RefreshDynamicState); return; }
+        RefreshDynamicState();
     }
 
     private void OnSitesChanged()
@@ -239,6 +247,25 @@ public partial class HostingView : UserControl
     private void RefreshDynamicState()
     {
         VolunteerNotice.Visibility = _shell.Services.Settings.VolunteerDnsEnabled ? Visibility.Collapsed : Visibility.Visible;
+        var accounts = _shell.Services.Accounts;
+        if (!accounts.IsSignedIn)
+        {
+            AccountNotice.Visibility = Visibility.Visible;
+            AccountNoticeText.Text = "You are browsing as a guest. Guests can browse sites, but they cannot claim domains. Create an account or sign in to claim one.";
+            AccountNoticeText.Foreground = Res("TextBrush");
+            AccountNoticeButton.Content = "Create account or sign in";
+        }
+        else if (accounts.IsCurrentUserBanned(out var banReason))
+        {
+            AccountNotice.Visibility = Visibility.Visible;
+            AccountNoticeText.Text = banReason + " This account cannot claim domains.";
+            AccountNoticeText.Foreground = Res("DangerBrush");
+            AccountNoticeButton.Content = "Account";
+        }
+        else
+        {
+            AccountNotice.Visibility = Visibility.Collapsed;
+        }
         foreach (var card in _cards) RefreshCard(card);
     }
 
@@ -509,4 +536,6 @@ public partial class HostingView : UserControl
     }
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => _shell.OpenInternal(BrowserPage.Settings);
+
+    private void OpenAccount_Click(object sender, RoutedEventArgs e) => _shell.OpenInternal(BrowserPage.Account);
 }

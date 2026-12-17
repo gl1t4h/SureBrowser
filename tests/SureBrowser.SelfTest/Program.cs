@@ -7,6 +7,7 @@ using System.Text.Json;
 using SureBrowser.Core.App;
 using SureBrowser.Core.Dns;
 using SureBrowser.Core.Hosting;
+using SureBrowser.Core.Platform;
 using SureBrowser.Core.Security;
 
 namespace SureBrowser.SelfTest;
@@ -31,6 +32,8 @@ internal static class Program
         await Run("Command-hosted site on .sure domain", TestCommandHosting);
         await Run("Update version comparison", TestUpdateVersions);
         await Run("Download history encryption", TestDownloadHistory);
+        await Run("Account encryption, privacy, and relay sign-in", TestAccountsAndEncryption);
+        await Run("Self-relay hosting, bans, revocations, and domain bans", TestSelfRelayAndModeration);
 
         Console.WriteLine();
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed");
@@ -677,5 +680,335 @@ internal static class Program
         var loaded = new DownloadHistoryService(path);
         Assert(loaded.Items.Count == 1 && loaded.Items[0].FileName == "private-report.pdf", "Download history did not reload.");
         return Task.CompletedTask;
+    }
+
+    private sealed class PlatformNodeBundle : IAsyncDisposable
+    {
+        public required SureNode Node;
+        public required PlatformRegistry Platform;
+        public required RegistryService Registry;
+        public required NodeIdentity NodeIdentity;
+        public required UserIdentity LocalIdentity;
+        public required AccountService Accounts;
+        public required SiteHostingService Hosting;
+        public required string Dir;
+
+        public async ValueTask DisposeAsync()
+        {
+            try { await Hosting.DisposeAsync(); } catch { }
+            await Node.DisposeAsync();
+            Accounts.Dispose();
+            LocalIdentity.Dispose();
+            NodeIdentity.Dispose();
+        }
+    }
+
+    private static async Task<PlatformNodeBundle> CreatePlatformNode(string root, string name)
+    {
+        var dir = Path.Combine(root, name);
+        Directory.CreateDirectory(dir);
+        var localIdentity = UserIdentity.LoadOrCreate(Path.Combine(dir, "user.dat"));
+        var nodeIdentity = NodeIdentity.LoadOrCreate(Path.Combine(dir, "node.dat"));
+        var registry = new RegistryService(Path.Combine(dir, "registry.dat"));
+        var platform = new PlatformRegistry(Path.Combine(dir, "platform.dat"));
+        var node = new SureNode(new SureNodeOptions
+        {
+            Identity = nodeIdentity,
+            Registry = registry,
+            Platform = platform,
+            ListenPort = 0,
+            MaxOutboundPeers = 8,
+            EnableDiscovery = false,
+            EnableUpnp = false,
+            EnableLanDiscovery = false,
+        });
+        await node.StartAsync();
+        var accounts = new AccountService(Path.Combine(dir, "account-session.dat"), platform, node);
+        var hosting = new SiteHostingService(Path.Combine(dir, "hosting.dat"), localIdentity, registry, node, accounts);
+        return new PlatformNodeBundle
+        {
+            Node = node, Platform = platform, Registry = registry, NodeIdentity = nodeIdentity,
+            LocalIdentity = localIdentity, Accounts = accounts, Hosting = hosting, Dir = dir,
+        };
+    }
+
+    private static string FindRepoFile(params string[] relativeParts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(new[] { dir.FullName }.Concat(relativeParts).ToArray());
+            if (File.Exists(candidate)) return candidate;
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException("Could not find " + string.Join('/', relativeParts));
+    }
+
+    private static ModerationRecord SignModeration(AdminKeyBundle bundle, string type, string target, long untilUtc, long createdAtUtc)
+    {
+        using var key = AdminKeys.LoadSigningKey(bundle);
+        var record = new ModerationRecord
+        {
+            ActionId = Ecies.RandomHex(12),
+            Type = type,
+            Target = target,
+            UntilUtc = untilUtc,
+            CreatedAtUtc = createdAtUtc,
+        };
+        record.Signature = AdminKeys.Sign(key, Encoding.UTF8.GetBytes(record.SigningString()));
+        return record;
+    }
+
+    private static async Task TestAccountsAndEncryption()
+    {
+        var root = TempDir("accounts");
+        var bundles = new List<PlatformNodeBundle>();
+        try
+        {
+            var a = await CreatePlatformNode(root, "a");
+            var b = await CreatePlatformNode(root, "b");
+            bundles.AddRange(new[] { a, b });
+            a.Node.AddBootstrapEndpoint("127.0.0.1", b.Node.ActualPort);
+            b.Node.AddBootstrapEndpoint("127.0.0.1", a.Node.ActualPort);
+            await WaitUntil(() => a.Node.GetReachablePeers().Count >= 1 && b.Node.GetReachablePeers().Count >= 1, 10000, "Account test nodes did not connect.");
+
+            Assert(a.Accounts.NeedsFirstRunPrompt, "A new install should prompt for an account.");
+            var guestClaim = await a.Hosting.ClaimDomainAsync("guestonly");
+            Assert(!guestClaim.Success && guestClaim.Message.Contains("Guests"), "Guest was allowed to claim a domain: " + guestClaim.Message);
+            a.Accounts.ContinueAsGuest();
+            Assert(!a.Accounts.NeedsFirstRunPrompt && a.Accounts.IsGuest, "Guest choice was not saved.");
+            var guestClaim2 = await a.Hosting.ClaimDomainAsync("guestonly");
+            Assert(!guestClaim2.Success && guestClaim2.Message.Contains("Guests"), "Guest claim was not blocked after choosing guest mode.");
+
+            const string username = "Alice_Private";
+            const string password = "VeryStrongPass!42";
+            var create = await a.Accounts.CreateAccountAsync(username, password);
+            Assert(create.Success && a.Accounts.IsSignedIn, "Account creation failed: " + create.Message);
+            var record = a.Platform.GetAccount(username);
+            Assert(record is not null && record.HasValidSignature(), "Account record is missing or has a bad signature.");
+
+            var rawRecord = JsonSerializer.Serialize(record, JsonDefaults.Wire);
+            Assert(!rawRecord.Contains(username, StringComparison.OrdinalIgnoreCase), "Account record leaks the username.");
+            Assert(!rawRecord.Contains(password, StringComparison.Ordinal), "Account record leaks the password.");
+            var identity = a.Accounts.CurrentIdentity!;
+            Assert(!rawRecord.Contains(Convert.ToBase64String(identity.ExportOwnerPrivateKey()), StringComparison.Ordinal), "Account record leaks the owner private key.");
+            Assert(rawRecord.Contains("authHash", StringComparison.OrdinalIgnoreCase) && rawRecord.Contains("secretsBox", StringComparison.OrdinalIgnoreCase), "Account record is missing encryption fields.");
+
+            var platformFileText = Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(a.Dir, "platform.dat")));
+            Assert(!platformFileText.Contains(username, StringComparison.OrdinalIgnoreCase) && !platformFileText.Contains(password, StringComparison.Ordinal),
+                "Local platform file contains plaintext account data.");
+            var sessionFileText = Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(a.Dir, "account-session.dat")));
+            Assert(!sessionFileText.Contains(password, StringComparison.Ordinal) && !sessionFileText.Contains(username, StringComparison.OrdinalIgnoreCase),
+                "Local session file contains plaintext account data.");
+
+            var adminBundle = AdminKeys.LoadBundle(FindRepoFile("Admin", "admin-keys.dat"));
+            using (var adminEnc = AdminKeys.LoadEncryptionKey(adminBundle))
+            {
+                var secrets = AccountCrypto.DecryptSecrets(record!, adminEnc);
+                Assert(secrets is not null && secrets.Username == username && secrets.Password == password,
+                    "Admin key could not decrypt the account credentials.");
+            }
+            using (var wrongKey = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256))
+            {
+                Assert(AccountCrypto.DecryptSecrets(record!, wrongKey) is null, "A non-admin key decrypted account credentials.");
+            }
+
+            Assert(AccountCrypto.VerifyPassword(record!, password), "Correct password did not verify.");
+            Assert(!AccountCrypto.VerifyPassword(record!, "WrongPass!999"), "Wrong password verified.");
+            Assert(AccountCrypto.UnlockIdentity(record!, "WrongPass!999") is null, "Wrong password unlocked account keys.");
+            var tampered = record!.Clone();
+            tampered.AccountId = Ecies.RandomHex(16);
+            Assert(!tampered.HasValidSignature(), "Tampered account record kept a valid signature.");
+
+            var duplicate = await b.Accounts.CreateAccountAsync(username, "AnotherPass999!");
+            Assert(!duplicate.Success && duplicate.Message.Contains("taken"), "Duplicate username was accepted across relays.");
+            var wrongSignIn = await b.Accounts.SignInAsync(username, "WrongPass!999");
+            Assert(!wrongSignIn.Success, "Wrong password signed in.");
+            var signIn = await b.Accounts.SignInAsync(username, password);
+            Assert(signIn.Success && b.Accounts.IsSignedIn && b.Accounts.AccountId == record.AccountId,
+                "Account sign-in through relays failed: " + signIn.Message);
+            var claimB = await b.Hosting.ClaimDomainAsync("alice-device-two", ".sure");
+            Assert(claimB.Success, "Second device could not claim with the account identity: " + claimB.Message);
+            Assert(b.Registry.GetLatest("alice-device-two.sure")!.OwnerPublicKey == identity.OwnerPublicKeyB64,
+                "Domain claim was not signed by the account owner key.");
+
+            var reloaded = new AccountService(Path.Combine(b.Dir, "account-session.dat"), b.Platform, b.Node);
+            Assert(reloaded.IsSignedIn && reloaded.Username == username, "Signed-in session did not persist.");
+            reloaded.Dispose();
+        }
+        finally
+        {
+            foreach (var bundle in bundles) await bundle.DisposeAsync();
+        }
+    }
+
+    private static async Task TestSelfRelayAndModeration()
+    {
+        var root = TempDir("selfrelay");
+        var bundles = new List<PlatformNodeBundle>();
+        AccountService? freshSignIn = null;
+        try
+        {
+            var adminBundle = AdminKeys.LoadBundle(FindRepoFile("Admin", "admin-keys.dat"));
+            var host = await CreatePlatformNode(root, "host");
+            bundles.Add(host);
+
+            var created = await host.Accounts.CreateAccountAsync("OwnerOne", "OwnerPass!2026");
+            Assert(created.Success, "Host account creation failed: " + created.Message);
+            var hostAccount = host.Accounts.CurrentAccount!;
+            var hostClaim = await host.Hosting.ClaimDomainAsync("selfhost", ".sure");
+            Assert(hostClaim.Success && hostClaim.Site is not null, "Host self-relay claim failed: " + hostClaim.Message);
+            var siteDir = Path.Combine(root, "site");
+            Directory.CreateDirectory(siteDir);
+            File.WriteAllText(Path.Combine(siteDir, "index.html"), "<!doctype html><html><body><h1>Self relay site works</h1></body></html>");
+            var hostSite = hostClaim.Site!;
+            Assert(host.Hosting.UpdateSite(hostSite.Id, siteDir, "", GetFreePort()).Success, "Host UpdateSite failed.");
+            var started = await host.Hosting.StartSiteAsync(hostSite.Id);
+            Assert(started.Success, "Host StartSite failed: " + started.Message);
+            await WaitUntil(() => host.Hosting.GetStatus(hostSite.Id).RelaysConnected > 0, 8000, "Host did not publish through its own volunteer relay.");
+            Assert(host.Node.GetReachablePeers().Count == 0, "Host test should start with no other relays.");
+            var route = host.Registry.GetLatest("selfhost.sure");
+            Assert(route?.Site is not null && route.Site.Gateways.Any(g => g.NodeId == host.Node.Identity.NodeId),
+                "Published route does not include the host's own volunteer relay.");
+
+            // A separate visitor connects to the host's relay and opens the hosted site.
+            var visitor = await CreatePlatformNode(root, "visitor");
+            bundles.Add(visitor);
+            visitor.Node.AddBootstrapEndpoint("127.0.0.1", host.Node.ActualPort);
+            await WaitUntil(() => visitor.Node.GetReachablePeers().Count >= 1, 10000, "Visitor did not connect to the host relay.");
+            // A visitor who opted out of volunteer DNS must still be able to browse the Sure network.
+            visitor.Node.VolunteerEnabled = false;
+            SiteHttpResponse? visited = null;
+            await WaitUntil(() =>
+            {
+                visited = visitor.Node.FetchSiteAsync("selfhost.sure", new SiteHttpRequest { Path = "/" }, CancellationToken.None).GetAwaiter().GetResult();
+                return visited.Status == 200;
+            }, 12000, "Visitor could not open the self-relayed site: " + visited?.Status + " " + visited?.Error);
+            Assert(Encoding.UTF8.GetString(Convert.FromBase64String(visited!.BodyBase64)).Contains("Self relay site works"),
+                "Visitor received the wrong self-relay page.");
+
+            // A second visitor account claims a domain that will later be revoked and banned.
+            var visitorCreated = await visitor.Accounts.CreateAccountAsync("VisitorTwo", "VisitorPass!77");
+            Assert(visitorCreated.Success, "Visitor account creation failed: " + visitorCreated.Message);
+            var otherClaim = await visitor.Hosting.ClaimDomainAsync("otherdomain", ".sure");
+            Assert(otherClaim.Success, "Visitor claim failed: " + otherClaim.Message);
+            await WaitUntil(() => host.Registry.GetChain("otherdomain.sure").Count > 0, 10000, "Visitor domain claim did not reach the host relay.");
+
+            // Permanent account ban stops the signed-in account from claiming domains and blocks new sign-ins.
+            var banCreated = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var ban = SignModeration(adminBundle, ModerationTypes.UserBan, hostAccount.AccountId, 0, banCreated);
+            Assert(ban.HasValidSignature(), "Admin-signed ban was not valid.");
+            host.Node.BroadcastModeration(ban);
+            await WaitUntil(() => visitor.Platform.GetLatestUserAction(hostAccount.AccountId)?.Type == ModerationTypes.UserBan, 8000, "Permanent ban did not reach the visitor.");
+            Assert(host.Accounts.IsCurrentUserBanned(out var permReason) && permReason.Contains("permanently"), "Permanent ban was not detected.");
+            var bannedClaim = await host.Hosting.ClaimDomainAsync("banblocked", ".sure");
+            Assert(!bannedClaim.Success && bannedClaim.Message.Contains("banned"), "Banned account claimed a domain: " + bannedClaim.Message);
+            freshSignIn = new AccountService(Path.Combine(visitor.Dir, "fresh-session.dat"), visitor.Platform, visitor.Node);
+            var bannedSignIn = await freshSignIn.SignInAsync("OwnerOne", "OwnerPass!2026");
+            Assert(!bannedSignIn.Success && bannedSignIn.Message.Contains("permanently"), "Banned account could sign in.");
+            freshSignIn.Dispose();
+            freshSignIn = null;
+
+            // Unban restores the account.
+            var unbanCreated = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), banCreated + 1);
+            var unban = SignModeration(adminBundle, ModerationTypes.UserUnban, hostAccount.AccountId, 0, unbanCreated);
+            host.Node.BroadcastModeration(unban);
+            await WaitUntil(() =>
+            {
+                host.Accounts.SyncModerationAsync(force: true).GetAwaiter().GetResult();
+                return !host.Accounts.IsCurrentUserBanned(out _) && !visitor.Accounts.IsCurrentUserBanned(out _);
+            }, 10000, "Unban did not restore the account.");
+            var checkAfterUnban = await host.Hosting.CheckDomainAsync("banblocked", ".sure");
+            Assert(checkAfterUnban.Available, "Unbanned account still could not check a domain: " + checkAfterUnban.Message);
+
+            // Temporary ban applies until its timestamp and then expires.
+            var tempStart = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), unbanCreated + 1);
+            var tempUntil = tempStart + 3600;
+            var tempBan = SignModeration(adminBundle, ModerationTypes.UserTempBan, hostAccount.AccountId, tempUntil, tempStart);
+            Assert(tempBan.HasValidSignature(), "Temporary ban signature was invalid.");
+            host.Node.BroadcastModeration(tempBan);
+            await WaitUntil(() => visitor.Platform.GetLatestUserAction(hostAccount.AccountId)?.Type == ModerationTypes.UserTempBan, 8000, "Temporary ban did not reach the visitor.");
+            Assert(host.Accounts.IsCurrentUserBanned(out var tempReason) && tempReason.Contains("temporarily"), "Temporary ban was not detected.");
+            Assert(!host.Platform.IsAccountBanned(hostAccount.AccountId, DateTimeOffset.FromUnixTimeSeconds(tempUntil + 5).UtcDateTime, out _),
+                "Temporary ban did not expire after its end time.");
+            var unban2 = SignModeration(adminBundle, ModerationTypes.UserUnban, hostAccount.AccountId, 0, tempStart + 1);
+            host.Node.BroadcastModeration(unban2);
+            await WaitUntil(() =>
+            {
+                host.Accounts.SyncModerationAsync(force: true).GetAwaiter().GetResult();
+                return !host.Accounts.IsCurrentUserBanned(out _);
+            }, 10000, "Second unban did not restore the account.");
+
+            // Revoking a claimed domain unclaims it everywhere and lets another account claim it again.
+            var revoke = SignModeration(adminBundle, ModerationTypes.DomainRevoke, "otherdomain.sure", 0, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            host.Node.BroadcastModeration(revoke);
+            await WaitUntil(() => host.Platform.IsClaimRevoked("otherdomain.sure", host.Registry.GetChain("otherdomain.sure")) &&
+                                  visitor.Platform.IsClaimRevoked("otherdomain.sure", visitor.Registry.GetChain("otherdomain.sure")), 10000, "Revocation did not reach both nodes.");
+            await WaitUntil(() => visitor.Node.FetchSiteAsync("otherdomain.sure", new SiteHttpRequest { Path = "/" }, CancellationToken.None).GetAwaiter().GetResult().Status == 404,
+                8000, "Revoked domain still resolved for the visitor.");
+            var revokedUnavailable = await visitor.Node.ResolveDomainAsync("otherdomain.sure");
+            Assert(revokedUnavailable is null, "Revoked domain still resolves.");
+            var hostCheckAfterRevoke = await host.Hosting.CheckDomainAsync("otherdomain", ".sure");
+            Assert(hostCheckAfterRevoke.Available, "Revoked domain was not available to claim again: " + hostCheckAfterRevoke.Message);
+
+            // A different person on a fresh node that never stored the old chain claims the revoked domain.
+            var fresh = await CreatePlatformNode(root, "fresh");
+            bundles.Add(fresh);
+            var freshCreated = await fresh.Accounts.CreateAccountAsync("FreshOwner", "FreshPass!88");
+            Assert(freshCreated.Success, "Fresh owner account creation failed: " + freshCreated.Message);
+            fresh.Platform.MergeModeration(revoke);
+            Assert(fresh.Registry.GetChain("otherdomain.sure").Count == 0, "Fresh node should start without the old chain.");
+            var freshCheck = await fresh.Hosting.CheckDomainAsync("otherdomain", ".sure");
+            Assert(freshCheck.Available, "Fresh node did not see the revoked domain as available: " + freshCheck.Message);
+            var freshReclaim = await fresh.Hosting.ClaimDomainAsync("otherdomain", ".sure");
+            Assert(freshReclaim.Success && freshReclaim.Site is not null, "Fresh-node re-claim after revocation failed: " + freshReclaim.Message);
+            var freshChain = fresh.Registry.GetChain("otherdomain.sure");
+            Assert(freshChain.Count > 0 && freshChain[0].PrevHash.StartsWith("revoked:", StringComparison.Ordinal),
+                "Fresh-node re-claim did not carry the admin revocation proof.");
+            fresh.Node.AddBootstrapEndpoint("127.0.0.1", host.Node.ActualPort);
+            host.Node.AddBootstrapEndpoint("127.0.0.1", fresh.Node.ActualPort);
+            await WaitUntil(() => fresh.Node.GetReachablePeers().Count >= 1 && host.Node.GetReachablePeers().Count >= 1, 10000, "Fresh node did not connect to the host relay.");
+            await WaitUntil(() =>
+            {
+                var chain = visitor.Registry.GetChain("otherdomain.sure");
+                return chain.Count > 0 && chain[0].PrevHash.StartsWith("revoked:", StringComparison.Ordinal) &&
+                       chain[^1].OwnerPublicKey == fresh.Accounts.CurrentIdentity!.OwnerPublicKeyB64;
+            }, 10000, "Fresh owner's chain did not replace the revoked claim on the visitor.");
+            await WaitUntil(() => visitor.Node.ResolveDomainAsync("otherdomain.sure").GetAwaiter().GetResult() is not null, 8000, "Re-claimed domain did not resolve.");
+            var claimRejected = await visitor.Hosting.ClaimDomainAsync("otherdomain", ".sure");
+            Assert(!claimRejected.Success && !claimRejected.Message.Contains("Guests"), "Old owner could claim a domain now owned by another account.");
+
+            // The fresh owner can host and the old visitor can open the site.
+            var siteDir2 = Path.Combine(root, "site2");
+            Directory.CreateDirectory(siteDir2);
+            File.WriteAllText(Path.Combine(siteDir2, "index.html"), "<!doctype html><html><body><h1>New owner content</h1></body></html>");
+            var newSite = freshReclaim.Site!;
+            Assert(fresh.Hosting.UpdateSite(newSite.Id, siteDir2, "", GetFreePort()).Success, "New owner UpdateSite failed.");
+            var newStart = await fresh.Hosting.StartSiteAsync(newSite.Id);
+            Assert(newStart.Success, "New owner StartSite failed: " + newStart.Message);
+            SiteHttpResponse? newVisited = null;
+            await WaitUntil(() =>
+            {
+                newVisited = visitor.Node.FetchSiteAsync("otherdomain.sure", new SiteHttpRequest { Path = "/" }, CancellationToken.None).GetAwaiter().GetResult();
+                return newVisited.Status == 200 && Encoding.UTF8.GetString(Convert.FromBase64String(newVisited.BodyBase64 ?? "")).Contains("New owner content");
+            }, 15000, "Visitor could not open the re-claimed and hosted domain: " + newVisited?.Status + " " + newVisited?.Error);
+
+            // Banning a domain forever blocks resolution and all future claims.
+            var domainBan = SignModeration(adminBundle, ModerationTypes.DomainBan, "otherdomain.sure", 0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 5);
+            host.Node.BroadcastModeration(domainBan);
+            await WaitUntil(() => host.Platform.IsDomainBanned("otherdomain.sure") && visitor.Platform.IsDomainBanned("otherdomain.sure"), 10000, "Domain ban did not reach both nodes.");
+            var bannedCheck = await host.Hosting.CheckDomainAsync("otherdomain", ".sure");
+            Assert(!bannedCheck.Available && bannedCheck.Message.Contains("banned"), "Banned domain was offered as available: " + bannedCheck.Message);
+            var bannedAttempt = await host.Hosting.ClaimDomainAsync("otherdomain", ".sure");
+            Assert(!bannedAttempt.Success && bannedAttempt.Message.Contains("banned"), "Banned domain could be claimed.");
+            var bannedFetch = await visitor.Node.FetchSiteAsync("otherdomain.sure", new SiteHttpRequest { Path = "/" }, CancellationToken.None);
+            Assert(bannedFetch.Status == 404, "Banned domain still opened (status " + bannedFetch.Status + ").");
+            Assert(await host.Node.ResolveDomainAsync("otherdomain.sure") is null, "Banned domain still resolved.");
+        }
+        finally
+        {
+            freshSignIn?.Dispose();
+            foreach (var bundle in bundles.AsEnumerable().Reverse()) await bundle.DisposeAsync();
+        }
     }
 }

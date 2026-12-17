@@ -208,7 +208,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,20,0">
                             <TextBlock Text="UPDATES" Style="{StaticResource SectionLabel}" />
-                            <TextBlock x:Name="UpdateTitleText" Text="Sure Browser v1.1.1" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
+                            <TextBlock x:Name="UpdateTitleText" Text="Sure Browser v1.2.0" Style="{StaticResource SettingTitle}" FontSize="17" Margin="0,8,0,0" />
                             <TextBlock Style="{StaticResource HelperText}" Margin="0,5,0,0"
                                        Text="Sure Browser checks the official GitHub release page for a newer MSI. When you select Install update, it downloads the installer, checks its SHA-256 hash, closes, and installs the new version for you." />
                         </StackPanel>

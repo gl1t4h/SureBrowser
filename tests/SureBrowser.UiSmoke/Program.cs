@@ -60,6 +60,8 @@ internal static class Program
         {
             try
             {
+                var account = await services.Accounts.CreateAccountAsync("Tester", "SmokeTestPass1!");
+                if (!account.Success) throw new Exception("account failed: " + account.Message);
                 var claim = await services.Hosting.ClaimDomainAsync(localLabel, ".xyz");
                 if (!claim.Success || claim.Site is null) throw new Exception("claim failed: " + claim.Message);
                 var siteDir = Path.Combine(dataDir, "site");
@@ -346,6 +348,7 @@ internal static class Program
         var ok = false;
         var detail = "";
         var metrics = "";
+        var accountPrompt = "";
         var phase = 0;
         var since = DateTime.UtcNow;
         var finished = false;
@@ -374,6 +377,22 @@ internal static class Program
                 if (phase == 0)
                 {
                     if ((DateTime.UtcNow - since).TotalSeconds < 3) return;
+                    var dialog = Application.Current.Windows.OfType<SureBrowser.Views.AccountDialog>().FirstOrDefault();
+                    if (dialog is null)
+                    {
+                        Fail(window, "first-run account prompt did not open");
+                        return;
+                    }
+                    var dialogRoot = (FrameworkElement)dialog.Content;
+                    var dialogButtons = dialogRoot is null ? new List<Button>() : FindDescendants<Button>(dialogRoot);
+                    if (!dialogButtons.Any(b => b.Name == "CreateButton") || !dialogButtons.Any(b => b.Name == "GuestButton") ||
+                        !dialogButtons.Any(b => b.Name == "SignInButton"))
+                    {
+                        Fail(window, "first-run account prompt is missing create/sign-in/guest controls");
+                        return;
+                    }
+                    accountPrompt = "first-run account prompt OK;";
+                    dialog.Close();
                     window.Services.UpdateSettings(s => s.Theme = "Dark");
                     phase = 1;
                     since = DateTime.UtcNow;
@@ -463,7 +482,7 @@ internal static class Program
                     }
                     combo.IsDropDownOpen = false;
                     ok = true;
-                    detail = $"homepage widget gone; text boxes do not scroll vertically; .sure text and dropdown items are light; {metrics}";
+                    detail = $"{accountPrompt} homepage widget gone; text boxes do not scroll vertically; .sure text and dropdown items are light; {metrics}";
                     Finish(window);
                 }
             }

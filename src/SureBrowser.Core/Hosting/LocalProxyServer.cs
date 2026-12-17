@@ -182,7 +182,8 @@ public sealed class LocalProxyServer : IAsyncDisposable
     private async Task<bool> IsSureDomainAsync(string domain, CancellationToken ct)
     {
         if (Domains.GetTld(domain) == Domains.Suffix) return true;
-        if (_node.Registry.GetLatest(domain) is not null) return true;
+        var localChain = _node.Registry.GetChain(domain);
+        if (localChain.Count > 0 && !_node.Platform.IsDomainUnavailable(domain, localChain)) return true;
         var now = DateTime.UtcNow;
         if (_sureDomainCache.TryGetValue(domain, out var cached) && cached.ExpiresUtc > now) return cached.Found;
         var found = false;
@@ -194,8 +195,9 @@ public sealed class LocalProxyServer : IAsyncDisposable
             try
             {
                 var chains = await _node.QueryNetworkChainsAsync(domain, 3, timeout.Token).ConfigureAwait(false);
-                foreach (var chain in chains) _node.Registry.MergeChain(chain);
-                found = _node.Registry.GetLatest(domain) is not null;
+                foreach (var incomingChain in chains) _node.Registry.MergeChain(incomingChain);
+                var chain = _node.Registry.GetChain(domain);
+                found = chain.Count > 0 && !_node.Platform.IsDomainUnavailable(domain, chain);
                 if (found) cacheSeconds = 120;
             }
             catch (OperationCanceledException)
@@ -214,6 +216,13 @@ public sealed class LocalProxyServer : IAsyncDisposable
         Dictionary<string, string> headers, byte[] body, string domain, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(domain) || !Domains.TryNormalizeDomain(domain, out domain))
+        {
+            await WriteNotFoundAsync(clientStream, method == "HEAD", ct).ConfigureAwait(false);
+            return;
+        }
+
+        var claimChain = _node.Registry.GetChain(domain);
+        if (_node.Platform.IsDomainUnavailable(domain, claimChain))
         {
             await WriteNotFoundAsync(clientStream, method == "HEAD", ct).ConfigureAwait(false);
             return;

@@ -2,6 +2,7 @@ using System.IO;
 using SureBrowser.Core.App;
 using SureBrowser.Core.Dns;
 using SureBrowser.Core.Hosting;
+using SureBrowser.Core.Platform;
 using SureBrowser.Core.Security;
 
 namespace SureBrowser;
@@ -9,7 +10,7 @@ namespace SureBrowser;
 /// <summary>Owns all local services for one browser run.</summary>
 public sealed class AppServices : IAsyncDisposable
 {
-    public const string AppVersion = "1.1.1";
+    public const string AppVersion = "1.2.0";
     public const string UpdateRepositoryUrl = "https://github.com/gl1t4h/SureBrowser";
 
     public string DataDir { get; }
@@ -21,7 +22,9 @@ public sealed class AppServices : IAsyncDisposable
     public UserIdentity Identity { get; }
     public NodeIdentity NodeIdentity { get; }
     public RegistryService Registry { get; }
+    public PlatformRegistry Platform { get; }
     public SureNode Node { get; }
+    public AccountService Accounts { get; }
     public SiteHostingService Hosting { get; }
     public LocalProxyServer Proxy { get; }
     public UpdateService UpdateService { get; }
@@ -49,17 +52,20 @@ public sealed class AppServices : IAsyncDisposable
         Identity = UserIdentity.LoadOrCreate(Path.Combine(dataDir, "user-identity.dat"));
         NodeIdentity = NodeIdentity.LoadOrCreate(Path.Combine(dataDir, "node-identity.dat"));
         Registry = new RegistryService(Path.Combine(dataDir, "registry.dat"));
+        Platform = new PlatformRegistry(Path.Combine(dataDir, "platform.dat"));
         Node = new SureNode(new SureNodeOptions
         {
             Identity = NodeIdentity,
             Registry = Registry,
+            Platform = Platform,
             ListenPort = 43811,
             MaxOutboundPeers = 8,
             EnableDiscovery = true,
             EnableUpnp = true,
             EnableLanDiscovery = true,
         });
-        Hosting = new SiteHostingService(Path.Combine(dataDir, "hosting.dat"), Identity, Registry, Node);
+        Accounts = new AccountService(Path.Combine(dataDir, "account-session.dat"), Platform, Node);
+        Hosting = new SiteHostingService(Path.Combine(dataDir, "hosting.dat"), Identity, Registry, Node, Accounts);
         Proxy = new LocalProxyServer(Node, Hosting);
         UpdateService = new UpdateService(AppVersion);
     }
@@ -112,9 +118,10 @@ public sealed class AppServices : IAsyncDisposable
 
     public async Task StartVolunteerDnsAsync()
     {
-        if (!Settings.VolunteerDnsEnabled) return;
         try
         {
+            // Always run the node so browsing and account sync work. Volunteering only controls serving work.
+            Node.VolunteerEnabled = Settings.VolunteerDnsEnabled;
             await Node.StartAsync().ConfigureAwait(false);
         }
         catch
@@ -130,8 +137,8 @@ public sealed class AppServices : IAsyncDisposable
             UpdateSettings(s => s.VolunteerDnsEnabled = enabled);
         try
         {
-            if (enabled) await Node.StartAsync().ConfigureAwait(false);
-            else await Node.StopAsync().ConfigureAwait(false);
+            await Node.StartAsync().ConfigureAwait(false);
+            Node.VolunteerEnabled = enabled;
         }
         catch
         {
@@ -204,6 +211,7 @@ public sealed class AppServices : IAsyncDisposable
         try { await Hosting.DisposeAsync().ConfigureAwait(false); } catch { }
         try { await Proxy.DisposeAsync().ConfigureAwait(false); } catch { }
         try { await Node.DisposeAsync().ConfigureAwait(false); } catch { }
+        try { Accounts.Dispose(); } catch { }
         try { Identity.Dispose(); } catch { }
         try { NodeIdentity.Dispose(); } catch { }
     }

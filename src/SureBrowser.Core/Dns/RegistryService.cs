@@ -1,11 +1,13 @@
+using SureBrowser.Core.Platform;
 using SureBrowser.Core.Security;
 
 namespace SureBrowser.Core.Dns;
 
 /// <summary>
-/// The replicated .sure registry. Each domain is a signed hash chain. The first record fixes
-/// the owner key; later records can only be appended by that key. Concurrent first claims
-/// resolve to the lexicographically smaller record hash on every node.
+/// The replicated Sure registry. Each domain is a signed hash chain. The first record fixes
+/// the owner key; later records can only be appended by that key. Admin revocations permit a
+/// new chain whose first PrevHash is a signed revocation proof. Concurrent first claims resolve
+/// to the lexicographically smaller record hash on every node.
 /// </summary>
 public sealed class RegistryService
 {
@@ -47,13 +49,28 @@ public sealed class RegistryService
         }
     }
 
-    public DomainRecord? CreateClaim(UserIdentity identity, string domain, string ownerNodeId)
+    public DomainRecord? CreateClaim(UserIdentity identity, string domain, string ownerNodeId, string? revocationProof = null)
     {
         if (!Domains.TryNormalizeDomain(domain, out var normalized)) return null;
+        if (!string.IsNullOrEmpty(revocationProof) &&
+            !AdminKeys.TryVerifyRevocationProof(revocationProof, normalized, out _, out _))
+            return null;
         lock (_lock)
         {
-            if (_chains.ContainsKey(normalized)) return null;
-            var record = DomainRecord.Create(normalized, 1, "", identity, ownerNodeId, null);
+            if (_chains.TryGetValue(normalized, out var existing) && existing.Count > 0)
+            {
+                if (string.IsNullOrEmpty(revocationProof)) return null;
+                if (string.Equals(existing[0].PrevHash, revocationProof, StringComparison.Ordinal)) return null;
+                // If the existing root already carries a revocation proof, only a newer proof can replace it.
+                if (AdminKeys.TryVerifyRevocationProof(existing[0].PrevHash, normalized, out _, out var existingRevokedAt))
+                {
+                    if (!AdminKeys.TryVerifyRevocationProof(revocationProof, normalized, out _, out var newRevokedAt) ||
+                        newRevokedAt <= existingRevokedAt)
+                        return null;
+                }
+            }
+
+            var record = DomainRecord.Create(normalized, 1, revocationProof ?? "", identity, ownerNodeId, null);
             _chains[normalized] = new List<DomainRecord> { record };
             Save();
             return Clone(record);
@@ -82,15 +99,18 @@ public sealed class RegistryService
     public static bool IsWellFormedChain(IReadOnlyList<DomainRecord> incoming)
     {
         if (incoming.Count == 0) return false;
-        if (incoming[0].Seq != 1 || !string.IsNullOrEmpty(incoming[0].PrevHash)) return false;
         if (!Domains.TryNormalizeDomain(incoming[0].Domain, out var domain)) return false;
+        if (incoming[0].Seq != 1) return false;
+        if (!string.IsNullOrEmpty(incoming[0].PrevHash) &&
+            !AdminKeys.TryVerifyRevocationProof(incoming[0].PrevHash, domain, out _, out _))
+            return false;
         for (var i = 0; i < incoming.Count; i++)
         {
             var r = incoming[i];
             if (!r.HasValidSignature()) return false;
             if (!string.Equals(r.Domain, domain, StringComparison.OrdinalIgnoreCase)) return false;
             if (r.Seq != i + 1) return false;
-            if (!string.Equals(r.PrevHash, i == 0 ? "" : incoming[i - 1].Hash, StringComparison.Ordinal)) return false;
+            if (i > 0 && !string.Equals(r.PrevHash, incoming[i - 1].Hash, StringComparison.Ordinal)) return false;
             if (!string.Equals(r.OwnerPublicKey, incoming[0].OwnerPublicKey, StringComparison.Ordinal)) return false;
         }
         return true;
@@ -131,10 +151,8 @@ public sealed class RegistryService
                     changed = true;
                 }
             }
-            else if (incoming[0].Seq == 1 && existing[0].Seq == 1 &&
-                     string.CompareOrdinal(incoming[0].Hash, existing[0].Hash) < 0)
+            else if (ShouldReplaceRoot(existing[0], incoming[0], domain))
             {
-                // Concurrent first claims converge on the lower hash.
                 _chains[domain] = incoming;
                 changed = true;
             }
@@ -144,6 +162,35 @@ public sealed class RegistryService
 
         if (changed) ChainChanged?.Invoke(domain);
         return changed;
+    }
+
+    private static bool ShouldReplaceRoot(DomainRecord existingRoot, DomainRecord incomingRoot, string domain)
+    {
+        var existingRevoked = AdminKeys.TryVerifyRevocationProof(existingRoot.PrevHash, domain, out var existingAction, out var existingRevokedAt);
+        var incomingRevoked = AdminKeys.TryVerifyRevocationProof(incomingRoot.PrevHash, domain, out var incomingAction, out var incomingRevokedAt);
+
+        if (!existingRevoked && !incomingRevoked)
+        {
+            // Concurrent first claims converge on the lower hash.
+            return string.CompareOrdinal(incomingRoot.Hash, existingRoot.Hash) < 0;
+        }
+        if (!existingRevoked && incomingRevoked)
+        {
+            // Admin revoked the old claim and a new post-revocation claim exists.
+            return true;
+        }
+        if (existingRevoked && !incomingRevoked)
+        {
+            // Never let a pre-revocation claim come back.
+            return false;
+        }
+        if (string.Equals(existingRoot.PrevHash, incomingRoot.PrevHash, StringComparison.Ordinal))
+        {
+            // Concurrent claims after the same revocation: lower hash wins.
+            return string.CompareOrdinal(incomingRoot.Hash, existingRoot.Hash) < 0;
+        }
+        if (incomingRevokedAt != existingRevokedAt) return incomingRevokedAt > existingRevokedAt;
+        return string.CompareOrdinal(incomingAction, existingAction) > 0;
     }
 
     private void Load()
@@ -157,21 +204,9 @@ public sealed class RegistryService
                 var ordered = chain.OrderBy(r => r.Seq).ToList();
                 if (ordered.Count == 0) continue;
                 if (!Domains.TryNormalizeDomain(ordered[0].Domain, out var domain)) continue;
-                var valid = true;
-                for (var i = 0; i < ordered.Count; i++)
-                {
-                    var r = ordered[i];
-                    if (!r.HasValidSignature() || r.Seq != i + 1 ||
-                        !string.Equals(r.PrevHash, i == 0 ? "" : ordered[i - 1].Hash, StringComparison.Ordinal) ||
-                        !string.Equals(r.OwnerPublicKey, ordered[0].OwnerPublicKey, StringComparison.Ordinal))
-                    {
-                        valid = false;
-                        break;
-                    }
-                }
-                if (!valid) continue;
+                if (!IsWellFormedChain(ordered)) continue;
                 if (!_chains.TryGetValue(domain, out var existing) ||
-                    string.CompareOrdinal(ordered[0].Hash, existing[0].Hash) < 0)
+                    ShouldReplaceRoot(existing[0], ordered[0], domain))
                     _chains[domain] = ordered;
             }
             catch

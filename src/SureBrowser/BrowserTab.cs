@@ -9,6 +9,7 @@ public enum BrowserPage
     None,
     NewTab,
     Hosting,
+    Account,
     Settings,
     History,
     Favorites,

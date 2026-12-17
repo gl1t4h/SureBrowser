@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SureBrowser.Core.Hosting;
+using SureBrowser.Core.Platform;
 using SureBrowser.Core.Security;
 
 namespace SureBrowser.Core.Dns;
@@ -18,6 +19,7 @@ public sealed class SureNodeOptions
     public bool EnableUpnp { get; set; } = true;
     public bool EnableLanDiscovery { get; set; } = true;
     public List<PeerEndpoint> BootstrapPeers { get; set; } = new();
+    public PlatformRegistry? Platform { get; init; }
 }
 
 /// <summary>
@@ -59,6 +61,10 @@ public sealed class SureNode : IAsyncDisposable
     private readonly SureNodeOptions _options;
     private readonly NodeIdentity _identity;
     private readonly RegistryService _registry;
+    private readonly PlatformRegistry _platform;
+    private volatile string _observedHost = "";
+    private volatile bool _volunteerEnabled = true;
+    private long _lastPlatformSyncTicks;
     private CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<string, PeerConnection> _peers = new();
     private readonly ConcurrentDictionary<string, PeerEndpoint> _reachable = new(StringComparer.Ordinal);
@@ -84,14 +90,26 @@ public sealed class SureNode : IAsyncDisposable
     public NodeIdentity Identity => _identity;
     public RegistryService Registry => _registry;
     public TunnelHub TunnelHub => _tunnelHub;
+    public PlatformRegistry Platform => _platform;
     public int ActualPort { get; private set; }
     public bool IsRunning => _running;
+
+    /// <summary>When false this node still connects to the network as a client, but serves no onion DNS, relay, or tunnel work.</summary>
+    public bool VolunteerEnabled
+    {
+        get => _volunteerEnabled;
+        set => _volunteerEnabled = value;
+    }
+
+    /// <summary>Best address other peers can use to reach this node. Updated from peer feedback.</summary>
+    public string GetAdvertisedHost() => string.IsNullOrEmpty(_observedHost) ? "127.0.0.1" : _observedHost;
 
     public SureNode(SureNodeOptions options)
     {
         _options = options;
         _identity = options.Identity;
         _registry = options.Registry;
+        _platform = options.Platform ?? new PlatformRegistry(null);
     }
 
     public async Task StartAsync()
@@ -203,6 +221,7 @@ public sealed class SureNode : IAsyncDisposable
             _peers.Clear();
             _reachable.Clear();
             _candidates.Clear();
+            _observedHost = "";
             _tunnelHub.CloseAll();
 
             try { if (_acceptLoop is not null) await _acceptLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
@@ -294,6 +313,13 @@ public sealed class SureNode : IAsyncDisposable
             catch
             {
             }
+            if (_running && _volunteerEnabled && _peers.Count > 0)
+            {
+                var nowTicks = Environment.TickCount64;
+                var last = Interlocked.Read(ref _lastPlatformSyncTicks);
+                if (nowTicks - last > 8000 && Interlocked.CompareExchange(ref _lastPlatformSyncTicks, nowTicks, last) == last)
+                    _ = Task.Run(() => SyncModerationFromNetworkAsync(ct), ct);
+            }
             await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
         }
     }
@@ -339,6 +365,7 @@ public sealed class SureNode : IAsyncDisposable
                 nodeId = _identity.NodeId,
                 encryptionPublicKey = _identity.EncryptionPublicKeyB64,
                 listenPort = ActualPort,
+                dialedHost = host,
             }, ct).ConfigureAwait(false);
             var welcome = await conn.ReadAsync(ct).ConfigureAwait(false);
             if (Wire.Str(welcome, "type") != "welcome") throw new IOException("Peer did not welcome this node.");
@@ -348,6 +375,8 @@ public sealed class SureNode : IAsyncDisposable
                 !string.Equals(nodeId, conn.RemoteNodeId, StringComparison.Ordinal) ||
                 string.Equals(nodeId, _identity.NodeId, StringComparison.Ordinal))
                 throw new IOException("Peer identity is invalid.");
+            var observed = Wire.Str(welcome, "observedHost");
+            if (IsUsableHostAddress(observed)) _observedHost = observed!;
 
             if (_peers.Values.Any(p => p.Alive && p.IsOutbound && string.Equals(p.Endpoint.NodeId, nodeId, StringComparison.Ordinal)))
                 return;
@@ -368,7 +397,7 @@ public sealed class SureNode : IAsyncDisposable
             RegisterPeer(peer);
             _reachable[nodeId] = peer.Endpoint;
             handedOff = true;
-            await SendAllChainsAsync(peer, ct).ConfigureAwait(false);
+            await SendAllStateAsync(peer, ct).ConfigureAwait(false);
             _ = Task.Run(() => PeerReadLoopAsync(peer, _cts.Token));
         }
         finally
@@ -421,6 +450,7 @@ public sealed class SureNode : IAsyncDisposable
                     handedOff = await HandleHelloAsync(conn, first, ct).ConfigureAwait(false);
                     break;
                 case "tunnel-open":
+                    if (!_volunteerEnabled) break;
                     var tunnelId = Wire.Str(first, "tunnelId");
                     if (!string.IsNullOrEmpty(tunnelId) && tunnelId.Length <= 80)
                     {
@@ -429,6 +459,7 @@ public sealed class SureNode : IAsyncDisposable
                     }
                     break;
                 case "onion":
+                    if (!_volunteerEnabled) break;
                     var layer = Wire.Str(first, "layer");
                     if (!string.IsNullOrEmpty(layer))
                     {
@@ -453,10 +484,15 @@ public sealed class SureNode : IAsyncDisposable
         var nodeId = Wire.Str(hello, "nodeId");
         var encPub = Wire.Str(hello, "encryptionPublicKey");
         if (string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(encPub)) return false;
+        // Remember the address a peer used to reach this node. Site routes use it only when this
+        // node itself acts as a site gateway.
+        var dialedHost = Wire.Str(hello, "dialedHost");
+        if (IsUsableHostAddress(dialedHost)) _observedHost = dialedHost!;
         if (!string.Equals(nodeId, conn.RemoteNodeId, StringComparison.Ordinal) ||
             string.Equals(nodeId, _identity.NodeId, StringComparison.Ordinal)) return false;
         if (_peers.Values.Count(p => p.Alive && !p.IsOutbound) >= 64) return false;
 
+        var observedHost = (conn.Tcp.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
         await conn.WriteAsync(new
         {
             type = "welcome",
@@ -464,6 +500,7 @@ public sealed class SureNode : IAsyncDisposable
             nodeId = _identity.NodeId,
             encryptionPublicKey = _identity.EncryptionPublicKeyB64,
             listenPort = ActualPort,
+            observedHost,
         }, ct).ConfigureAwait(false);
 
         var peer = new PeerConnection
@@ -483,8 +520,16 @@ public sealed class SureNode : IAsyncDisposable
         _ = Task.Run(() => PeerReadLoopAsync(peer, _cts.Token));
         _ = Task.Run(async () =>
         {
-            try { await SendAllChainsAsync(peer, _cts.Token).ConfigureAwait(false); } catch { }
+            try { await SendAllStateAsync(peer, _cts.Token).ConfigureAwait(false); } catch { }
         }, _cts.Token);
+        return true;
+    }
+
+    private static bool IsUsableHostAddress(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        if (!IPAddress.TryParse(value.Trim(), out var address)) return false;
+        if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.Broadcast) || address.IsIPv6Multicast) return false;
         return true;
     }
 
@@ -535,6 +580,34 @@ public sealed class SureNode : IAsyncDisposable
                         }
                     }
                 }
+                else if (type == "account")
+                {
+                    var account = ParseObject<AccountRecord>(frame, "record");
+                    if (account is not null && _platform.MergeAccount(account))
+                        BroadcastAccountInternal(account, peer.Key);
+                }
+                else if (type == "accounts")
+                {
+                    var accounts = ParseList<AccountRecord>(frame, "accounts");
+                    foreach (var account in accounts)
+                    {
+                        if (_platform.MergeAccount(account)) BroadcastAccountInternal(account, peer.Key);
+                    }
+                }
+                else if (type == "moderation")
+                {
+                    var moderation = ParseObject<ModerationRecord>(frame, "record");
+                    if (moderation is not null && _platform.MergeModeration(moderation))
+                        BroadcastModerationInternal(moderation, peer.Key);
+                }
+                else if (type == "moderations")
+                {
+                    var moderations = ParseList<ModerationRecord>(frame, "moderations");
+                    foreach (var moderation in moderations)
+                    {
+                        if (_platform.MergeModeration(moderation)) BroadcastModerationInternal(moderation, peer.Key);
+                    }
+                }
             }
         }
         catch
@@ -560,14 +633,85 @@ public sealed class SureNode : IAsyncDisposable
         }
     }
 
-    private async Task SendAllChainsAsync(PeerConnection peer, CancellationToken ct)
+    private static T? ParseObject<T>(JsonElement parent, string property) where T : class
     {
+        if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(property, out var el) || el.ValueKind != JsonValueKind.Object)
+            return null;
+        try { return el.Deserialize<T>(JsonDefaults.Wire); } catch (JsonException) { return null; }
+    }
+
+    private static List<T> ParseList<T>(JsonElement parent, string property)
+    {
+        if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(property, out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return new();
+        try { return arr.Deserialize<List<T>>(JsonDefaults.Wire) ?? new(); } catch (JsonException) { return new(); }
+    }
+
+    private async Task SendAllStateAsync(PeerConnection peer, CancellationToken ct)
+    {
+        var bundles = new List<object>();
         var chains = _registry.GetAllChains()
             .Where(c => c.Count > 0)
             .Select(c => new ChainBundle { Domain = c[0].Domain, Records = c })
             .ToList();
-        if (chains.Count == 0) return;
-        await peer.WriteAsync(new { type = "chains", chains }, ct).ConfigureAwait(false);
+        if (chains.Count > 0) bundles.Add(new { type = "chains", chains });
+
+        var accounts = _platform.GetAccounts();
+        if (accounts.Count > 0) bundles.Add(new { type = "accounts", accounts });
+
+        var moderations = _platform.GetModerations();
+        if (moderations.Count > 0) bundles.Add(new { type = "moderations", moderations });
+
+        foreach (var message in bundles)
+            await peer.WriteAsync(message, ct).ConfigureAwait(false);
+    }
+
+    public bool BroadcastAccount(AccountRecord record)
+    {
+        if (record is null || !record.HasValidSignature()) return false;
+        _platform.MergeAccount(record);
+        BroadcastAccountInternal(record, null);
+        return true;
+    }
+
+    private void BroadcastAccountInternal(AccountRecord record, string? exceptPeerKey)
+    {
+        var message = new { type = "account", record };
+        BroadcastToPeers(message, exceptPeerKey);
+    }
+
+    public bool BroadcastModeration(ModerationRecord record)
+    {
+        if (record is null || !record.HasValidSignature()) return false;
+        _platform.MergeModeration(record);
+        BroadcastModerationInternal(record, null);
+        return true;
+    }
+
+    private void BroadcastModerationInternal(ModerationRecord record, string? exceptPeerKey)
+    {
+        var message = new { type = "moderation", record };
+        BroadcastToPeers(message, exceptPeerKey);
+    }
+
+    private void BroadcastToPeers(object message, string? exceptPeerKey)
+    {
+        var token = _cts.Token;
+        _ = Task.Run(async () =>
+        {
+            foreach (var peer in _peers.Values.ToList())
+            {
+                if (!peer.Alive || peer.Key == exceptPeerKey) continue;
+                try
+                {
+                    await peer.WriteAsync(message, token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    UnregisterPeer(peer);
+                }
+            }
+        }, token);
     }
 
     public void BroadcastChain(string domain)
@@ -611,6 +755,7 @@ public sealed class SureNode : IAsyncDisposable
         if (!string.IsNullOrEmpty(layer.NextHost) && layer.NextPort > 0 &&
             !string.IsNullOrEmpty(layer.NextNodeId) && !string.IsNullOrEmpty(layer.Inner))
         {
+            if (!_volunteerEnabled) throw new InvalidOperationException("This node is not volunteering.");
             Interlocked.Increment(ref _relayedRequests);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -636,12 +781,14 @@ public sealed class SureNode : IAsyncDisposable
     {
         try
         {
+            if (!_volunteerEnabled) return new OnionResult { Ok = false, Error = "This relay is not volunteering." };
             if (final.Op == "resolve")
             {
                 if (!Domains.TryNormalizeDomain(final.Domain ?? "", out var domain))
                     return new OnionResult { Ok = false, Error = "Invalid domain." };
                 Interlocked.Increment(ref _dnsAnswers);
                 var chain = _registry.GetChain(domain);
+                if (chain.Count > 0 && _platform.IsDomainUnavailable(domain, chain)) chain = new();
                 return new OnionResult { Ok = true, Chain = chain.Count > 0 ? chain : null };
             }
             if (final.Op == "site-fetch")
@@ -653,6 +800,29 @@ public sealed class SureNode : IAsyncDisposable
                     return new OnionResult { Ok = false, Error = "This site is offline or its relay is unavailable." };
                 Interlocked.Increment(ref _siteForwarded);
                 return new OnionResult { Ok = true, Blob = blob };
+            }
+            if (final.Op == "account-get")
+            {
+                if (!AccountCrypto.IsValidUsernameHash(final.UsernameHash))
+                    return new OnionResult { Ok = true };
+                var account = _platform.GetAccountByHash(final.UsernameHash!);
+                return new OnionResult { Ok = true, Account = account };
+            }
+            if (final.Op == "accounts-all")
+            {
+                return new OnionResult { Ok = true, Accounts = _platform.GetAccounts().ToList() };
+            }
+            if (final.Op == "moderation-all")
+            {
+                return new OnionResult { Ok = true, Moderations = _platform.GetModerations().ToList() };
+            }
+            if (final.Op == "registry-all")
+            {
+                var chains = _registry.GetAllChains()
+                    .Where(c => c.Count > 0)
+                    .Select(c => new ChainBundle { Domain = c[0].Domain, Records = c })
+                    .ToList();
+                return new OnionResult { Ok = true, Chains = chains };
             }
             return new OnionResult { Ok = false, Error = "Unknown operation." };
         }
@@ -765,6 +935,120 @@ public sealed class SureNode : IAsyncDisposable
         return results;
     }
 
+    private async Task<OnionResult?[]> DispatchOnionAsync(OnionFinalRequest final, int maxExits, CancellationToken ct)
+    {
+        var peers = GetReachablePeers();
+        if (peers.Count == 0) return Array.Empty<OnionResult?>();
+        var exits = peers.OrderBy(_ => Random.Shared.Next()).Take(Math.Min(Math.Max(1, maxExits), peers.Count)).ToList();
+        var tasks = exits.Select(exit => Task.Run(async () =>
+        {
+            try
+            {
+                Interlocked.Increment(ref _localQueries);
+                var path = BuildPathToExit(exit, peers);
+                var request = new OnionFinalRequest
+                {
+                    Op = final.Op, Domain = final.Domain, UsernameHash = final.UsernameHash,
+                    TunnelId = final.TunnelId, Blob = final.Blob,
+                };
+                return await OnionCallAsync(path, request, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                return null;
+            }
+        }, ct)).ToList();
+        try
+        {
+            return await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(18), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            return Array.Empty<OnionResult?>();
+        }
+    }
+
+    /// <summary>Asks relays for one account record by username. Merges the result locally.</summary>
+    public async Task<AccountRecord?> QueryAccountAsync(string username, CancellationToken ct = default)
+    {
+        var hash = AccountCrypto.UsernameHash(username);
+        if (string.IsNullOrEmpty(hash)) return null;
+        if (!_running) return _platform.GetAccountByHash(hash);
+        var responses = await DispatchOnionAsync(new OnionFinalRequest { Op = "account-get", UsernameHash = hash }, 2, ct).ConfigureAwait(false);
+        foreach (var response in responses)
+        {
+            if (response is null || !response.Ok || response.Account is null) continue;
+            if (string.Equals(response.Account.UsernameHash, hash, StringComparison.Ordinal))
+                _platform.MergeAccount(response.Account);
+        }
+        return _platform.GetAccountByHash(hash);
+    }
+
+    /// <summary>Asks relays for all accounts. Merges valid records locally and returns them.</summary>
+    public async Task<List<AccountRecord>> QueryAllAccountsAsync(int maxExits = 3, CancellationToken ct = default)
+    {
+        if (_running)
+        {
+            var responses = await DispatchOnionAsync(new OnionFinalRequest { Op = "accounts-all" }, maxExits, ct).ConfigureAwait(false);
+            foreach (var response in responses)
+            {
+                if (response?.Accounts is null) continue;
+                foreach (var account in response.Accounts) _platform.MergeAccount(account);
+            }
+        }
+        return _platform.GetAccounts().ToList();
+    }
+
+    /// <summary>Asks relays for moderation records. Merges valid records locally and returns them.</summary>
+    public async Task<List<ModerationRecord>> QueryModerationsAsync(int maxExits = 2, CancellationToken ct = default)
+    {
+        if (_running)
+        {
+            var responses = await DispatchOnionAsync(new OnionFinalRequest { Op = "moderation-all" }, maxExits, ct).ConfigureAwait(false);
+            foreach (var response in responses)
+            {
+                if (response?.Moderations is null) continue;
+                foreach (var mod in response.Moderations)
+                {
+                    if (_platform.MergeModeration(mod) && maxExits > 0)
+                        BroadcastModerationInternal(mod, null);
+                }
+            }
+        }
+        return _platform.GetModerations().ToList();
+    }
+
+    private async Task SyncModerationFromNetworkAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(12));
+            await QueryModerationsAsync(2, timeout.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>Asks relays for every domain chain they hold. Merges valid chains locally.</summary>
+    public async Task<List<List<DomainRecord>>> QueryAllChainsAsync(int maxExits = 3, CancellationToken ct = default)
+    {
+        if (_running)
+        {
+            var responses = await DispatchOnionAsync(new OnionFinalRequest { Op = "registry-all" }, maxExits, ct).ConfigureAwait(false);
+            foreach (var response in responses)
+            {
+                if (response?.Chains is null) continue;
+                foreach (var bundle in response.Chains)
+                {
+                    if (bundle.Records is { Count: > 0 }) _registry.MergeChain(bundle.Records);
+                }
+            }
+        }
+        return _registry.GetAllChains();
+    }
+
     /// <summary>Resolves a .sure domain locally and via the volunteer DNS network, then returns the merged record.</summary>
     public async Task<DomainRecord?> ResolveDomainAsync(string domain, CancellationToken ct = default)
     {
@@ -774,7 +1058,10 @@ public sealed class SureNode : IAsyncDisposable
             var chains = await QueryNetworkChainsAsync(normalized, 3, ct).ConfigureAwait(false);
             foreach (var chain in chains) _registry.MergeChain(chain);
         }
-        return _registry.GetLatest(normalized);
+        var current = _registry.GetChain(normalized);
+        if (current.Count == 0) return null;
+        if (_platform.IsDomainUnavailable(normalized, current)) return null;
+        return current[^1];
     }
 
     /// <summary>Fetches a page from a hosted .sure site through an onion circuit and an encrypted tunnel.</summary>

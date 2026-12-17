@@ -20,6 +20,21 @@ public sealed class UserIdentity : IDisposable
     public string OwnerPublicKeyB64 => Convert.ToBase64String(OwnerKey.ExportSubjectPublicKeyInfo());
     public string SitePublicKeyB64 => Convert.ToBase64String(SiteKey.ExportSubjectPublicKeyInfo());
 
+    public static UserIdentity CreateNew() =>
+        new(ECDsa.Create(ECCurve.NamedCurves.nistP256), ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256));
+
+    public static UserIdentity FromPrivateKeys(string ownerPkcs8Base64, string sitePkcs8Base64)
+    {
+        var owner = ECDsa.Create();
+        owner.ImportPkcs8PrivateKey(Convert.FromBase64String(ownerPkcs8Base64), out _);
+        var site = ECDiffieHellman.Create();
+        site.ImportPkcs8PrivateKey(Convert.FromBase64String(sitePkcs8Base64), out _);
+        return new UserIdentity(owner, site);
+    }
+
+    public byte[] ExportOwnerPrivateKey() => OwnerKey.ExportPkcs8PrivateKey();
+    public byte[] ExportSitePrivateKey() => SiteKey.ExportPkcs8PrivateKey();
+
     public static UserIdentity LoadOrCreate(string path)
     {
         var bytes = SecureStore.LoadBytes(path);

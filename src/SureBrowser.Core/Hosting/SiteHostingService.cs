@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using SureBrowser.Core.Dns;
+using SureBrowser.Core.Platform;
 using SureBrowser.Core.Security;
 
 namespace SureBrowser.Core.Hosting;
@@ -16,6 +17,7 @@ public sealed class SiteHostingService : IAsyncDisposable
 {
     private readonly string _storePath;
     private readonly UserIdentity _identity;
+    private readonly AccountService? _accounts;
     private readonly RegistryService _registry;
     private readonly SureNode _node;
     private readonly object _lock = new();
@@ -25,13 +27,23 @@ public sealed class SiteHostingService : IAsyncDisposable
     public event Action? SitesChanged;
 
     public SiteHostingService(string storePath, UserIdentity identity, RegistryService registry, SureNode node)
+        : this(storePath, identity, registry, node, null)
+    {
+    }
+
+    public SiteHostingService(string storePath, UserIdentity identity, RegistryService registry, SureNode node, AccountService? accounts)
     {
         _storePath = storePath;
         _identity = identity;
         _registry = registry;
         _node = node;
+        _accounts = accounts;
         _store = SecureStore.Load<HostingStore>(storePath) ?? new HostingStore();
     }
+
+    private UserIdentity? SigningIdentity => _accounts is null ? _identity : _accounts.CurrentIdentity;
+
+    private UserIdentity SigningIdentityOrDefault => SigningIdentity ?? _identity;
 
     public IReadOnlyList<HostedSite> Sites
     {
@@ -74,15 +86,10 @@ public sealed class SiteHostingService : IAsyncDisposable
             return new DomainCheckResult { Available = false, Message = "Use 1-32 letters, numbers, or hyphens, and choose a TLD from the list. Reserved names cannot be claimed." };
 
         var domain = Domains.ToDomain(label, normalizedTld);
-        var takenByOther = false;
-        var owned = false;
-
-        var local = _registry.GetLatest(domain);
-        if (local is not null)
-        {
-            if (string.Equals(local.OwnerPublicKey, _identity.OwnerPublicKeyB64, StringComparison.Ordinal)) owned = true;
-            else takenByOther = true;
-        }
+        var platform = _node.Platform;
+        if (_accounts is not null) await _accounts.SyncModerationAsync(ct: ct).ConfigureAwait(false);
+        if (platform.IsDomainBanned(domain))
+            return new DomainCheckResult { Available = false, Message = $"{domain} is banned and can never be claimed." };
 
         List<List<DomainRecord>> chains;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -101,15 +108,18 @@ public sealed class SiteHostingService : IAsyncDisposable
         foreach (var chain in chains)
         {
             if (chain.Count == 0) continue;
-            var latest = chain[^1];
-            if (!string.Equals(latest.Domain, domain, StringComparison.OrdinalIgnoreCase)) continue;
-            if (string.Equals(latest.OwnerPublicKey, _identity.OwnerPublicKeyB64, StringComparison.Ordinal)) owned = true;
-            else takenByOther = true;
+            if (platform.IsDomainUnavailable(domain, chain)) continue;
+            _registry.MergeChain(chain);
         }
 
-        if (owned) return new DomainCheckResult { OwnedByYou = true, Message = $"You already own {domain}." };
-        if (takenByOther) return new DomainCheckResult { Message = $"{domain} is already claimed by another user." };
-        return new DomainCheckResult { Available = true, Message = $"{domain} is available." };
+        var ownerKey = SigningIdentityOrDefault.OwnerPublicKeyB64;
+        var localChain = _registry.GetChain(domain);
+        if (localChain.Count == 0 || platform.IsDomainUnavailable(domain, localChain))
+            return new DomainCheckResult { Available = true, Message = $"{domain} is available." };
+        var latest = localChain[^1];
+        if (string.Equals(latest.OwnerPublicKey, ownerKey, StringComparison.Ordinal))
+            return new DomainCheckResult { OwnedByYou = true, Message = $"You already own {domain}." };
+        return new DomainCheckResult { Message = $"{domain} is already claimed by another user." };
     }
 
     public Task<ClaimResult> ClaimDomainAsync(string input, CancellationToken ct = default) =>
@@ -121,6 +131,17 @@ public sealed class SiteHostingService : IAsyncDisposable
             return new ClaimResult { Success = false, Message = "Use 1-32 letters, numbers, or hyphens, and choose a TLD from the list. Reserved names cannot be claimed." };
 
         var domain = Domains.ToDomain(label, normalizedTld);
+        if (_accounts is not null)
+        {
+            if (!_accounts.IsSignedIn || _accounts.CurrentIdentity is null)
+                return new ClaimResult { Success = false, Message = "Guests cannot create domains. Create an account or sign in first." };
+            await _accounts.SyncModerationAsync(force: true, ct: ct).ConfigureAwait(false);
+            if (_accounts.IsCurrentUserBanned(out var banReason))
+                return new ClaimResult { Success = false, Message = banReason + " This account cannot claim domains." };
+        }
+
+        var identity = SigningIdentityOrDefault;
+        var platform = _node.Platform;
         var check = await CheckDomainAsync(label, normalizedTld, ct).ConfigureAwait(false);
         if (check.OwnedByYou)
         {
@@ -129,20 +150,30 @@ public sealed class SiteHostingService : IAsyncDisposable
         }
         if (!check.Available)
             return new ClaimResult { Success = false, Message = check.Message };
+        if (platform.IsDomainBanned(domain))
+            return new ClaimResult { Success = false, Message = $"{domain} is banned and can never be claimed." };
 
-        var local = _registry.GetLatest(domain);
-        if (local is not null)
+        var chain = _registry.GetChain(domain);
+        string? revocationProof = null;
+        if (chain.Count > 0)
         {
-            if (!string.Equals(local.OwnerPublicKey, _identity.OwnerPublicKeyB64, StringComparison.Ordinal))
+            if (!platform.IsClaimRevoked(domain, chain))
                 return new ClaimResult { Success = false, Message = $"{domain} is already claimed by another user." };
+            revocationProof = platform.GetActiveRevocationProof(domain, chain);
+            if (revocationProof is null)
+                return new ClaimResult { Success = false, Message = $"{domain} was revoked. Try again in a moment." };
         }
         else
         {
-            var record = _registry.CreateClaim(_identity, domain, _node.Identity.NodeId);
-            if (record is null)
-                return new ClaimResult { Success = false, Message = "This domain was just claimed. Try another name." };
-            _node.BroadcastChain(domain);
+            // This node may never have seen the old chain, but the revocation record is enough to
+            // build a replacement root that other nodes accept over the revoked claim.
+            revocationProof = platform.GetLatestDomainRevoke(domain)?.ToRevocationProof();
         }
+
+        var record = _registry.CreateClaim(identity, domain, _node.Identity.NodeId, revocationProof);
+        if (record is null)
+            return new ClaimResult { Success = false, Message = "This domain was just claimed. Try another name." };
+        _node.BroadcastChain(domain);
 
         var site = EnsureSite(domain);
         return new ClaimResult
@@ -182,6 +213,17 @@ public sealed class SiteHostingService : IAsyncDisposable
             site = CloneSite(stored);
         }
 
+        var signingIdentity = SigningIdentity;
+        if (_accounts is not null && signingIdentity is null)
+            return new SiteActionResult { Success = false, Message = "Sign in to start hosting your site." };
+        if (_accounts is not null)
+        {
+            await _accounts.SyncModerationAsync(ct: ct).ConfigureAwait(false);
+            if (_accounts.IsCurrentUserBanned(out var startBanReason))
+                return new SiteActionResult { Success = false, Message = startBanReason + " This account cannot host sites." };
+        }
+        signingIdentity ??= _identity;
+
         StaticSiteServer? server = null;
         Process? process = null;
         var logLines = new ConcurrentQueue<string>();
@@ -220,7 +262,7 @@ public sealed class SiteHostingService : IAsyncDisposable
                 }
             }
 
-            var runtime = new SiteRuntime(this, site, localPort, server, process, logLines);
+            var runtime = new SiteRuntime(this, site, signingIdentity, localPort, server, process, logLines);
             server = null;
             process = null;
             lock (_lock) _runtimes[siteId] = runtime;
@@ -350,6 +392,7 @@ public sealed class SiteHostingService : IAsyncDisposable
     {
         private readonly SiteHostingService _owner;
         private readonly HostedSite _site;
+        private readonly UserIdentity _signingIdentity;
         private readonly int _localPort;
         private readonly StaticSiteServer? _server;
         private readonly Process? _process;
@@ -367,11 +410,12 @@ public sealed class SiteHostingService : IAsyncDisposable
         public string Domain => _site.Domain;
         public bool Active => _active;
 
-        public SiteRuntime(SiteHostingService owner, HostedSite site, int localPort,
+        public SiteRuntime(SiteHostingService owner, HostedSite site, UserIdentity signingIdentity, int localPort,
             StaticSiteServer? server, Process? process, ConcurrentQueue<string> logs)
         {
             _owner = owner;
             _site = site;
+            _signingIdentity = signingIdentity;
             _localPort = localPort;
             _server = server;
             _process = process;
@@ -429,36 +473,97 @@ public sealed class SiteHostingService : IAsyncDisposable
             }
         }
 
+        private async Task TearDownTunnelsAsync()
+        {
+            List<HostTunnelConnection> old;
+            lock (_tunnelLock)
+            {
+                old = _tunnels.ToList();
+                _tunnels.Clear();
+            }
+            foreach (var tunnel in old)
+            {
+                try { await tunnel.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
+        }
+
         private async Task PublishRoundAsync(CancellationToken ct)
         {
             if (!_active) return;
+            var node = _owner._node;
+            string? accountPause = null;
+            if (_owner._accounts is not null)
+            {
+                var current = _owner._accounts.CurrentIdentity;
+                if (current is null) accountPause = "Hosting paused · sign in to publish your site";
+                else if (!string.Equals(current.OwnerPublicKeyB64, _signingIdentity.OwnerPublicKeyB64, StringComparison.Ordinal))
+                    accountPause = "Hosting paused · sign in with the account that owns this domain";
+                else if (_owner._accounts.IsCurrentUserBanned(out _))
+                    accountPause = "Hosting paused · this account is banned";
+            }
+            if (accountPause is not null)
+            {
+                var hadPublished = _publishedSignature != "\0";
+                await TearDownTunnelsAsync().ConfigureAwait(false);
+                if (hadPublished)
+                {
+                    var offline = _owner._registry.AppendSite(_site.Domain, _signingIdentity, node.Identity.NodeId, null);
+                    if (offline is not null) node.BroadcastChain(_site.Domain);
+                    _publishedSignature = "\0";
+                }
+                _message = accountPause;
+                _lastError = null;
+                _lastRebuildUtc = DateTime.MinValue;
+                return;
+            }
+            if (!node.VolunteerEnabled || !node.IsRunning)
+            {
+                var hadPublished = _publishedSignature != "\0";
+                await TearDownTunnelsAsync().ConfigureAwait(false);
+                if (hadPublished)
+                {
+                    var offline = _owner._registry.AppendSite(_site.Domain, _signingIdentity, node.Identity.NodeId, null);
+                    if (offline is not null) node.BroadcastChain(_site.Domain);
+                    _publishedSignature = "\0";
+                }
+                _message = "Local preview ready · turn on Volunteer DNS to publish your site";
+                _lastError = null;
+                _lastRebuildUtc = DateTime.MinValue;
+                return;
+            }
+
             List<HostTunnelConnection> connected;
             int planned;
             lock (_tunnelLock) connected = _tunnels.Where(t => t.Connected).ToList();
+            var hasSelf = connected.Any(t => string.Equals(t.Gateway.NodeId, node.Identity.NodeId, StringComparison.Ordinal));
 
-            if (connected.Count == 0 && DateTime.UtcNow - _lastRebuildUtc > TimeSpan.FromSeconds(10))
+            if ((connected.Count == 0 || !hasSelf) && DateTime.UtcNow - _lastRebuildUtc > TimeSpan.FromSeconds(10))
             {
-                var peers = _owner._node.GetReachablePeers()
-                    .OrderBy(_ => Random.Shared.Next())
-                    .Take(2)
-                    .ToList();
-                if (peers.Count > 0)
+                await TearDownTunnelsAsync().ConfigureAwait(false);
+                _lastRebuildUtc = DateTime.UtcNow;
+
+                var targets = new List<PeerEndpoint>();
+                if (node.ActualPort > 0)
                 {
-                    List<HostTunnelConnection> old;
-                    lock (_tunnelLock)
+                    targets.Add(new PeerEndpoint
                     {
-                        old = _tunnels.ToList();
-                        _tunnels.Clear();
-                        _lastRebuildUtc = DateTime.UtcNow;
-                    }
-                    foreach (var oldTunnel in old)
-                    {
-                        try { await oldTunnel.DisposeAsync().ConfigureAwait(false); } catch { }
-                    }
-                    foreach (var peer in peers)
+                        NodeId = node.Identity.NodeId,
+                        Host = "127.0.0.1",
+                        Port = node.ActualPort,
+                        EncryptionPublicKey = node.Identity.EncryptionPublicKeyB64,
+                    });
+                }
+                targets.AddRange(node.GetReachablePeers()
+                    .Where(p => !string.Equals(p.NodeId, node.Identity.NodeId, StringComparison.Ordinal))
+                    .OrderBy(_ => Random.Shared.Next())
+                    .Take(2));
+
+                if (targets.Count > 0)
+                {
+                    foreach (var target in targets)
                     {
                         var tunnelId = Ecies.RandomHex(16);
-                        var tunnel = new HostTunnelConnection(peer, tunnelId, HandleBlobAsync, _owner._node.Identity.Certificate);
+                        var tunnel = new HostTunnelConnection(target, tunnelId, HandleBlobAsync, node.Identity.Certificate);
                         lock (_tunnelLock) _tunnels.Add(tunnel);
                         tunnel.Start();
                     }
@@ -466,40 +571,46 @@ public sealed class SiteHostingService : IAsyncDisposable
                     while (DateTime.UtcNow < deadline && _active && !ct.IsCancellationRequested)
                     {
                         lock (_tunnelLock) connected = _tunnels.Where(t => t.Connected).ToList();
-                        if (connected.Count > 0) break;
+                        if (connected.Count >= targets.Count) break;
                         await Task.Delay(100, ct).ConfigureAwait(false);
                     }
                 }
             }
 
+            List<SiteGateway> gateways;
             lock (_tunnelLock)
             {
                 connected = _tunnels.Where(t => t.Connected).ToList();
                 planned = _tunnels.Count;
             }
+            gateways = connected.Select(t =>
+            {
+                var isSelf = string.Equals(t.Gateway.NodeId, node.Identity.NodeId, StringComparison.Ordinal);
+                return new SiteGateway
+                {
+                    NodeId = t.Gateway.NodeId,
+                    Host = isSelf ? node.GetAdvertisedHost() : t.Gateway.Host,
+                    Port = t.Gateway.Port,
+                    EncryptionPublicKey = t.Gateway.EncryptionPublicKey,
+                    TunnelId = t.TunnelId,
+                };
+            }).ToList();
 
-            var signature = string.Join("|", connected
-                .Select(t => t.Gateway.NodeId + ":" + t.TunnelId)
+            var signature = string.Join("|", gateways
+                .Select(g => g.NodeId + ":" + g.TunnelId + ":" + g.Host + ":" + g.Port)
                 .OrderBy(s => s, StringComparer.Ordinal));
 
             if (!string.Equals(signature, _publishedSignature, StringComparison.Ordinal))
             {
                 var route = new SiteRoute
                 {
-                    EncryptionPublicKey = _owner._identity.SitePublicKeyB64,
-                    Gateways = connected.Select(t => new SiteGateway
-                    {
-                        NodeId = t.Gateway.NodeId,
-                        Host = t.Gateway.Host,
-                        Port = t.Gateway.Port,
-                        EncryptionPublicKey = t.Gateway.EncryptionPublicKey,
-                        TunnelId = t.TunnelId,
-                    }).ToList(),
+                    EncryptionPublicKey = _signingIdentity.SitePublicKeyB64,
+                    Gateways = gateways,
                 };
-                var record = _owner._registry.AppendSite(_site.Domain, _owner._identity, _owner._node.Identity.NodeId, route);
+                var record = _owner._registry.AppendSite(_site.Domain, _signingIdentity, node.Identity.NodeId, route);
                 if (record is not null)
                 {
-                    _owner._node.BroadcastChain(_site.Domain);
+                    node.BroadcastChain(_site.Domain);
                     _publishedSignature = signature;
                 }
                 else
@@ -510,7 +621,10 @@ public sealed class SiteHostingService : IAsyncDisposable
 
             if (connected.Count > 0)
             {
-                _message = $"Live on Sure DNS through {connected.Count} volunteer relay{(connected.Count == 1 ? "" : "s")}";
+                var selfOnly = connected.Count == 1 && string.Equals(connected[0].Gateway.NodeId, node.Identity.NodeId, StringComparison.Ordinal);
+                _message = selfOnly
+                    ? "Live on Sure DNS through your volunteer relay"
+                    : $"Live on Sure DNS through {connected.Count} volunteer relay{(connected.Count == 1 ? "" : "s")}";
                 _lastError = null;
             }
             else if (planned > 0)
@@ -531,7 +645,7 @@ public sealed class SiteHostingService : IAsyncDisposable
             try
             {
                 var requestBox = Ecies.Deserialize(blob);
-                var (plain, key) = Ecies.Decrypt(_owner._identity.SiteKey, requestBox);
+                var (plain, key) = Ecies.Decrypt(_signingIdentity.SiteKey, requestBox);
                 var request = JsonSerializer.Deserialize<SiteHttpRequest>(plain, JsonDefaults.Wire) ?? new SiteHttpRequest();
                 var response = await FetchLocalAsync(request, ct).ConfigureAwait(false);
                 var responseBytes = JsonSerializer.SerializeToUtf8Bytes(response, JsonDefaults.Wire);
@@ -588,7 +702,7 @@ public sealed class SiteHostingService : IAsyncDisposable
 
             if (publishOffline)
             {
-                var record = _owner._registry.AppendSite(_site.Domain, _owner._identity, _owner._node.Identity.NodeId, null);
+                var record = _owner._registry.AppendSite(_site.Domain, _signingIdentity, _owner._node.Identity.NodeId, null);
                 if (record is not null) _owner._node.BroadcastChain(_site.Domain);
             }
             _cts.Dispose();

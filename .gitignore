@@ -21,3 +21,9 @@ TestResults/
 *.tmp
 *.log
 .freebuff/
+
+# Local admin keys and data (never commit)
+Admin/admin-keys.dat
+Admin/data/
+Admin/bin/
+Admin/obj/

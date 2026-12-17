@@ -175,6 +175,7 @@ public sealed class OnionFinalRequest
     public string Op { get; set; } = "";
     public string ReplyPub { get; set; } = "";
     public string? Domain { get; set; }
+    public string? UsernameHash { get; set; }
     public string? TunnelId { get; set; }
     public string? Blob { get; set; }
 }
@@ -185,6 +186,10 @@ public sealed class OnionResult
     public string? Error { get; set; }
     public List<DomainRecord>? Chain { get; set; }
     public string? Blob { get; set; }
+    public Platform.AccountRecord? Account { get; set; }
+    public List<Platform.AccountRecord>? Accounts { get; set; }
+    public List<Platform.ModerationRecord>? Moderations { get; set; }
+    public List<ChainBundle>? Chains { get; set; }
 }
 
 public sealed class ChainBundle

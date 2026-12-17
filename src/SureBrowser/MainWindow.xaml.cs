@@ -80,6 +80,7 @@ public partial class MainWindow : Window, IBrowserShell
     private bool _updateBarDismissed;
     private string? _lastSeenUpdateTag;
     private UserControl? _currentView;
+    private AccountDialog? _accountDialog;
 
     public AppServices Services => _services;
 
@@ -100,6 +101,7 @@ public partial class MainWindow : Window, IBrowserShell
         _services.NetworkChanged += OnNetworkChanged;
         _services.UpdateStateChanged += OnUpdateStateChanged;
         _services.Favorites.Changed += OnFavoritesChanged;
+        _services.Accounts.Changed += OnAccountsChanged;
 
         _sessionSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _sessionSaveTimer.Tick += (_, _) => { if (_sessionDirty) SaveSessionNow(); };
@@ -114,6 +116,21 @@ public partial class MainWindow : Window, IBrowserShell
         PreviewKeyDown += MainWindow_PreviewKeyDown;
 
         MenuVersionText.Text = $"Private session · v{AppServices.AppVersion}";
+        UpdateAccountBadge();
+    }
+
+    private void OnAccountsChanged()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(OnAccountsChanged); return; }
+        UpdateAccountBadge();
+    }
+
+    private void UpdateAccountBadge()
+    {
+        var signedIn = _services.Accounts.IsSignedIn;
+        MenuAccountBadgeText.Text = signedIn ? "SIGNED IN" : "GUEST";
+        MenuAccountBadgeBorder.Background = (Brush)FindResource(signedIn ? "AccentSoftBrush" : "SurfaceAltBrush");
+        MenuAccountBadgeText.Foreground = (Brush)FindResource(signedIn ? "AccentTextBrush" : "TextSecondaryBrush");
     }
 
     // -----------------------------------------------------------------
@@ -135,6 +152,21 @@ public partial class MainWindow : Window, IBrowserShell
         _sessionSaveTimer.Start();
         _memoryTimer.Start();
         _ = BackgroundStartupAsync();
+        if (_services.Accounts.NeedsFirstRunPrompt)
+            _ = Dispatcher.BeginInvoke(new Action(ShowFirstRunAccountPrompt), DispatcherPriority.ApplicationIdle);
+    }
+
+    private void ShowFirstRunAccountPrompt()
+    {
+        if (!_services.Accounts.NeedsFirstRunPrompt) return;
+        if (_accountDialog is { IsLoaded: true })
+        {
+            _accountDialog.Activate();
+            return;
+        }
+        _accountDialog = new AccountDialog(this) { Owner = this };
+        _accountDialog.Closed += (_, _) => _accountDialog = null;
+        _accountDialog.Show();
     }
 
     private async Task BackgroundStartupAsync()
@@ -1470,6 +1502,7 @@ public partial class MainWindow : Window, IBrowserShell
         {
             BrowserPage.NewTab => new NewTabView(this),
             BrowserPage.Hosting => new HostingView(this),
+            BrowserPage.Account => new AccountView(this),
             BrowserPage.Settings => new SettingsView(this),
             BrowserPage.Performance => new PerformanceView(this),
             BrowserPage.History => new ListPageView(this, ListPageMode.History),
@@ -1932,7 +1965,7 @@ public partial class MainWindow : Window, IBrowserShell
 
     private void DownloadsButton_Click(object sender, RoutedEventArgs e) => OpenInternal(BrowserPage.Downloads);
 
-    private void ProfileButton_Click(object sender, RoutedEventArgs e) => OpenInternal(BrowserPage.Settings);
+    private void ProfileButton_Click(object sender, RoutedEventArgs e) => OpenInternal(BrowserPage.Account);
 
     private void MenuButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1945,6 +1978,7 @@ public partial class MainWindow : Window, IBrowserShell
 
     private void MenuNewTab_Click(object sender, RoutedEventArgs e) { MenuPopup.IsOpen = false; OpenNewTab(); }
     private void MenuHosting_Click(object sender, RoutedEventArgs e) { MenuPopup.IsOpen = false; OpenInternal(BrowserPage.Hosting); }
+    private void MenuAccount_Click(object sender, RoutedEventArgs e) { MenuPopup.IsOpen = false; OpenInternal(BrowserPage.Account); }
     private void MenuFavorites_Click(object sender, RoutedEventArgs e) { MenuPopup.IsOpen = false; OpenInternal(BrowserPage.Favorites); }
     private void MenuHistory_Click(object sender, RoutedEventArgs e) { MenuPopup.IsOpen = false; OpenInternal(BrowserPage.History); }
     private void MenuDownloads_Click(object sender, RoutedEventArgs e) { MenuPopup.IsOpen = false; OpenInternal(BrowserPage.Downloads); }

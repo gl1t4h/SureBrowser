@@ -1,7 +1,7 @@
 # Installs the built MSI silently, checks files and shortcuts, starts the installed app,
 # closes it, then uninstalls and checks cleanup.
 $ErrorActionPreference = "Stop"
-$msi = Join-Path (Split-Path -Parent $PSScriptRoot) "artifacts\SureBrowser-1.1.1-x64.msi"
+$msi = Join-Path (Split-Path -Parent $PSScriptRoot) "artifacts\SureBrowser-1.2.0-x64.msi"
 $log = Join-Path $env:TEMP "surebrowser-msi-install.log"
 $installDir = Join-Path $env:LOCALAPPDATA "Programs\SureBrowser"
 $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Sure Browser\Sure Browser.lnk"
